@@ -1,4 +1,6 @@
 import os
+import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,6 +18,8 @@ PUBLIC_REQUIRED = (
     "DATABASE_URL",
 )
 CLIENT_IP_SOURCES = ("xff_from_end", "xff_first", "true-client-ip", "cf-connecting-ip", "x-real-ip")
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+APP_INSTANCE = str(uuid.uuid4())
 
 
 class ConfigError(Exception):
@@ -24,6 +28,11 @@ class ConfigError(Exception):
 
 def app_version() -> str:
     return os.getenv("APP_VERSION") or os.getenv("RENDER_GIT_COMMIT", "")[:7] or "dev"
+
+
+def app_commit() -> str | None:
+    commit = os.getenv("RENDER_GIT_COMMIT", "")
+    return commit if FULL_SHA.fullmatch(commit) and app_version() != "dev" else None
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -64,6 +73,7 @@ class Settings:
     client_ip_source: str = "xff_from_end"
     log_forwarded_chain: bool = False
     web_dist_dir: str = ""
+    app_environment: str = ""
     image_quality: str = "medium"
     user_limits: Limits = field(default_factory=lambda: Limits(60, 5, 1_000_000))
     source_limits: Limits = field(default_factory=lambda: Limits(300, 25, 5_000_000))
@@ -135,6 +145,7 @@ def load_settings() -> Settings:
         client_ip_source=ip_source,
         log_forwarded_chain=_flag(get("LOG_FORWARDED_CHAIN", "false")),
         web_dist_dir=get("WEB_DIST_DIR"),
+        app_environment=get("APP_ENVIRONMENT").strip(),
         image_quality=get("IMAGE_QUALITY", Settings.image_quality),
         user_limits=limits("USER", 60, 5, 1_000_000),
         source_limits=limits("SOURCE", 300, 25, 5_000_000),

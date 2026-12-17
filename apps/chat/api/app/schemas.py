@@ -281,6 +281,8 @@ class ModelCatalog(Schema):
 
 class VersionInfo(Schema):
     version: str
+    commit: str | None
+    instance: str
 
 
 class Health(Schema):

@@ -9,17 +9,18 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
 from app import auth, conversations, events, runs
-from app.config import Settings, app_version, load_settings
+from app.config import APP_INSTANCE, Settings, app_commit, app_version, load_settings
 from app.db import apply_schema, open_pool
 from app.errors import api_error, install_error_handlers
 from app.executor import Executor
 from app.models_catalog import MODEL_CATALOG
 from app.providers import Providers
-from app.schemas import Health, ModelCatalog
+from app.schemas import Health, ModelCatalog, VersionInfo
 from app.storage import Storage
 
 ASSET_CACHE = "public, max-age=31536000, immutable"
 VERSION_META = 'name="app-version" content="dev"'
+ENVIRONMENT_META = 'name="app-environment" content=""'
 
 
 @asynccontextmanager
@@ -96,7 +97,9 @@ def security_headers(settings: Settings) -> dict[str, str]:
 
 
 def install_web(app: FastAPI, dist: Path) -> None:
+    environment = html.escape(app.state.settings.app_environment)
     index = (dist / "index.html").read_text(encoding="utf-8")
+    index = index.replace(ENVIRONMENT_META, f'name="app-environment" content="{environment}"')
     root_files = {path.name for path in dist.iterdir() if path.is_file() and not path.is_symlink()} - {"index.html"}
     app.mount("/assets", AssetFiles(directory=dist / "assets"), name="assets")
 
@@ -123,9 +126,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(events.router)
 
     @app.get("/api/version")
-    def version(response: Response) -> dict[str, str]:
+    def version(response: Response) -> VersionInfo:
         response.headers["Cache-Control"] = "no-store"
-        return {"version": app_version()}
+        return VersionInfo(version=app_version(), commit=app_commit(), instance=APP_INSTANCE)
 
     @app.get("/api/models")
     def models() -> ModelCatalog:

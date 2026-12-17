@@ -22,6 +22,8 @@ COPY --from=web /src/web/dist /srv/web
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 ENV PATH=/opt/venv/bin:$PATH \
     WEB_DIST_DIR=/srv/web
+ARG RENDER_GIT_COMMIT
+ENV RENDER_GIT_COMMIT=$RENDER_GIT_COMMIT
 USER 10001
 EXPOSE 10000
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-10000}\" --no-proxy-headers --timeout-graceful-shutdown 3"]

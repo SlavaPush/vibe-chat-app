@@ -4,6 +4,10 @@ export function buildVersion(doc: Document = document): string {
   return doc.querySelector<HTMLMetaElement>('meta[name="app-version"]')?.content || 'dev'
 }
 
+export function appEnvironment(doc: Document = document): string {
+  return doc.querySelector<HTMLMetaElement>('meta[name="app-environment"]')?.content ?? ''
+}
+
 export function watchVersion(
   current: string,
   onUpdate: () => void,

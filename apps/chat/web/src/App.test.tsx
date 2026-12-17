@@ -66,6 +66,13 @@ describe('App', () => {
     expect(within(aside).getByText('Версия: v-test')).toBeInTheDocument()
   })
 
+  it('показывает название среды рядом с версией', () => {
+    const store = createChatStore(testState())
+    render(<App store={store} controller={fakeController()} version="v-test" environment="demo-a" />)
+    const aside = screen.getByRole('navigation', { name: 'Диалоги' }).closest('aside')!
+    expect(within(aside).getByText('Версия: v-test · Среда: demo-a')).toBeInTheDocument()
+  })
+
   it('в шапке после входа есть кнопка «О приложении», открывающая раздел', async () => {
     const store = createChatStore(testState())
     render(<App store={store} controller={fakeController()} />)

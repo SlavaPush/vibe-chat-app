@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildVersion, VERSION_CHECK_INTERVAL, watchVersion } from './versionWatch'
+import type { VersionInfo } from '@/api/types'
+import { appEnvironment, buildVersion, VERSION_CHECK_INTERVAL, watchVersion } from './versionWatch'
 
-function versionResponse(version: string): Response {
-  return new Response(JSON.stringify({ version }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+function versionResponse(version: string, instance = 'instance-1'): Response {
+  const body: VersionInfo = { version, commit: null, instance }
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }
 
 function showTab() {
@@ -58,6 +60,29 @@ describe('watchVersion', () => {
     for (let i = 0; i < 3; i += 1) await vi.advanceTimersByTimeAsync(VERSION_CHECK_INTERVAL)
     expect(fetchImpl).toHaveBeenCalledTimes(3)
     expect(onUpdate).not.toHaveBeenCalled()
+  })
+
+  it('при смене instance и той же версии уведомления нет', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockImplementationOnce(async () => versionResponse('v1', 'instance-1'))
+      .mockImplementationOnce(async () => versionResponse('v1', 'instance-2'))
+    const onUpdate = vi.fn()
+    stop = watchVersion('v1', onUpdate, fetchImpl)
+
+    for (let i = 0; i < 2; i += 1) await vi.advanceTimersByTimeAsync(VERSION_CHECK_INTERVAL)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(onUpdate).not.toHaveBeenCalled()
+  })
+
+  it('читает название среды из meta app-environment', () => {
+    const doc = document.implementation.createHTMLDocument()
+    expect(appEnvironment(doc)).toBe('')
+    const meta = doc.createElement('meta')
+    meta.name = 'app-environment'
+    meta.content = 'stage'
+    doc.head.append(meta)
+    expect(appEnvironment(doc)).toBe('stage')
   })
 
   it('читает версию сборки из meta app-version', () => {

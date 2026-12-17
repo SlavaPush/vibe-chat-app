@@ -234,6 +234,8 @@ export interface ModelCatalog {
 
 export interface VersionInfo {
   version: string
+  commit: string | null
+  instance: string
 }
 
 export interface Health {

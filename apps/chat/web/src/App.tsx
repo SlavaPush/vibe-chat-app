@@ -20,12 +20,13 @@ import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '@/com
 import type { ConversationActions } from '@/store/assistantAdapter'
 import type { ChatController } from '@/store/chatController'
 import { hasActiveRun, NO_CONVERSATION, useChatState, type ChatStore } from '@/store/conversations'
-import { buildVersion } from '@/store/versionWatch'
+import { appEnvironment, buildVersion } from '@/store/versionWatch'
 
 interface AppProps {
   store: ChatStore
   controller: ChatController
   version?: string
+  environment?: string
 }
 
 const DESKTOP_QUERY = '(min-width: 768px)'
@@ -34,7 +35,12 @@ const COMPOSER_INPUT_ID = 'composer-input'
 
 const APP_TITLE = 'vibe-chat'
 
-export default function App({ store, controller, version = buildVersion() }: AppProps) {
+export default function App({
+  store,
+  controller,
+  version = buildVersion(),
+  environment = appEnvironment(),
+}: AppProps) {
   const state = useChatState(store, (current) => current)
   const active = state.conversations.find((item) => item.id === state.activeConversationId)
   const activeTitle = (active?.title ?? '').trim()
@@ -42,7 +48,10 @@ export default function App({ store, controller, version = buildVersion() }: App
   const error = state.errors[state.activeConversationId ?? NO_CONVERSATION]
   const listFailed = state.errors[NO_CONVERSATION] !== undefined
   const versionLabel = (
-    <p className="mt-auto px-3 pt-2 pb-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">Версия: {version}</p>
+    <p className="mt-auto px-3 pt-2 pb-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      Версия: {version}
+      {environment && ` · Среда: ${environment}`}
+    </p>
   )
   const actions = useMemo<ConversationActions>(
     () => ({ send: (text) => controller.send(text), cancel: () => void controller.cancel() }),

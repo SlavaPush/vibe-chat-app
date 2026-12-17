@@ -56,7 +56,7 @@ vibe-chat — AI-чат для участников защиты. Каждый �
 | Модуль | Назначение |
 | --- | --- |
 | `main.py` | Приложение FastAPI, запуск пула БД, схемы и исполнителя заданий; `GET /api/version`, `GET /api/models`, `GET /healthz`; раздача сборки интерфейса при `WEB_DIST_DIR`; заголовки безопасности |
-| `config.py` | Настройки из `.env` и окружения, версия сборки, обязательные настройки публичного окружения |
+| `config.py` | Настройки из `.env` и окружения, версия и SHA сборки, идентификатор процесса, обязательные настройки публичного окружения |
 | `db.py`, `schema.sql` | Пул `psycopg`, применение схемы при старте под advisory lock |
 | `auth.py` | Вход по коду доступа, гостевой сеанс, cookie `vc_session`, проверка `Origin` и `X-CSRF-Token` |
 | `conversations.py` | Диалоги и сообщения |
@@ -78,7 +78,7 @@ vibe-chat — AI-чат для участников защиты. Каждый �
 | `api/client.ts` | Запросы к API: `fetch`, заголовок `X-CSRF-Token`, разбор `ApiError` |
 | `components/ui/` | Компоненты shadcn/ui (стиль `new-york`, палитра `neutral`), копируются командой `npx shadcn@latest add <имя>` |
 | `components/chat/` | Экраны чата: вход, список диалогов с переименованием, лента на assistant-ui, селектор модели, уведомления |
-| `store/` | Хранилище диалогов — единственный владелец сообщений; редьюсер событий `RunEvent`; загрузка истории и подписка на события (`chatController.ts`); адаптер `ExternalStoreRuntime` для assistant-ui; проверка версии сервера (`versionWatch.ts`); черновики сообщений в `localStorage` (`drafts.ts`) |
+| `store/` | Хранилище диалогов — единственный владелец сообщений; редьюсер событий `RunEvent`; загрузка истории и подписка на события (`chatController.ts`); адаптер `ExternalStoreRuntime` для assistant-ui; проверка версии сервера и название среды (`versionWatch.ts`); черновики сообщений в `localStorage` (`drafts.ts`) |
 | `mocks/` | `contract-examples.ts`, создаётся из примеров контракта для проверки типов |
 | `test/` | Настройка vitest и общие тестовые данные |
 
@@ -224,8 +224,12 @@ uv run python scripts/access_codes.py --database-url-env DATABASE_URL_SUPABASE a
 
 - `/assets/*` — файлы сборки с заголовком `Cache-Control: public, max-age=31536000, immutable`;
 - файлы корня сборки (`favicon.svg`) — по списку, составленному при старте;
-- любой другой `GET`, кроме `/api/...` и `/healthz`, — `index.html` с `Cache-Control: no-cache` и версией сервера в `<meta name="app-version">`;
+- любой другой `GET`, кроме `/api/...` и `/healthz`, — `index.html` с `Cache-Control: no-cache`, версией сервера в `<meta name="app-version">` и названием среды в `<meta name="app-environment">`;
 - неизвестный путь `/api/...` — `404` с `ApiError`.
+
+SHA сборки передаётся аргументом `RENDER_GIT_COMMIT` и сохраняется в образе. `GET /api/version` возвращает его полностью в поле `commit`, первые семь символов в поле `version`. Если собрать образ без аргумента, `version` равна `dev`, `commit` равен `null`. Docker не сверяет этот SHA с файлами, поэтому передавать его нужно только при сборке из чистой рабочей копии.
+
+Название среды, например `stage`, задаёт переменная `APP_ENVIRONMENT` при запуске контейнера. Интерфейс показывает это название рядом с версией. Если переменная не задана, видна только версия.
 
 Процесс работает под пользователем с UID `10001`, файлы приложения принадлежат root и доступны только на чтение. В образ попадают только `api/app/`, зависимости и сборка интерфейса: `.dockerignore` исключает всё остальное, включая `.env`, тесты и скрипты. Uvicorn запускается с `--no-proxy-headers`: адрес клиента определяет приложение (`TRUST_PROXY_HEADERS`, `CLIENT_IP_SOURCE`, `PROXY_HOPS`). После `SIGTERM` Uvicorn ждёт открытые соединения не больше 3 с, исполнитель ждёт активные задания до 15 с и ещё до 5 с после их отмены. Задание, которое не успело сохранить состояние, следующий экземпляр завершает по правилам восстановления без повторного платного вызова.
 
@@ -273,14 +277,15 @@ curl http://127.0.0.1:18080/healthz
 | `PROXY_HOPS` | `1`; при `CLIENT_IP_SOURCE=cf-connecting-ip` не используется | нет |
 | `CLIENT_IP_SOURCE` | `cf-connecting-ip`; выбран по диагностическому журналу (см. ниже) | нет |
 | `LOG_FORWARDED_CHAIN` | `false`; `true` только на время диагностики | нет |
+| `APP_ENVIRONMENT` | название среды рядом с версией, например `stage`; необязательна | нет |
 
-Render сам задаёт `RENDER=true`, `PORT`, `RENDER_GIT_COMMIT` и `RENDER_EXTERNAL_URL`. Из них сервер берёт порт, версию (первые 7 символов commit) и разрешённый `Origin` (если `ALLOWED_ORIGINS` не задана). При `RENDER=true` сервер не стартует, если пуста хотя бы одна переменная из `QUOTA_SALT`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, если `COOKIE_SECURE=false` или если `DATABASE_URL` указывает на `localhost`, `127.0.0.1`, `::1` либо не содержит хоста. В журнале деплоя указываются имена переменных без значений. Переменная `DEMO_ACCESS_CODE` больше не используется: вход выполняется по индивидуальным кодам (раздел «Коды доступа»).
+Render сам задаёт `RENDER=true`, `PORT`, `RENDER_GIT_COMMIT` и `RENDER_EXTERNAL_URL`. Из них сервер берёт порт, версию (первые 7 символов commit), полный SHA сборки и разрешённый `Origin` (если `ALLOWED_ORIGINS` не задана). `RENDER_GIT_COMMIT` доступна [при сборке и при работе сервиса](https://render.com/docs/environment-variables). При `RENDER=true` сервер не стартует, если пуста хотя бы одна переменная из `QUOTA_SALT`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, если `COOKIE_SECURE=false` или если `DATABASE_URL` указывает на `localhost`, `127.0.0.1`, `::1` либо не содержит хоста. В журнале деплоя указываются имена переменных без значений. Переменная `DEMO_ACCESS_CODE` больше не используется: вход выполняется по индивидуальным кодам (раздел «Коды доступа»).
 
 Ограничения тарифа Free: сервис засыпает после 15 минут без запросов, первый запрос после сна ждёт холодного старта около минуты, память — 512 MB. Перед демонстрацией открыть URL заранее. Задание, выполнявшееся в момент засыпания, завершается по правилам восстановления.
 
 Проверка после деплоя:
 
-1. `GET https://<сервис>.onrender.com/healthz` возвращает `{"status":"ok"}`, `GET /api/version` — первые 7 символов commit. Значение совпадает с `git rev-parse --short origin/main`, если на Render выкачен последний commit `main`.
+1. `GET https://<сервис>.onrender.com/healthz` возвращает `{"status":"ok"}`, `GET /api/version` — первые 7 символов commit в поле `version` и полный SHA в поле `commit`. Значение `commit` совпадает с `git rev-parse origin/main`, если на Render выкачен последний commit `main`.
 2. Сквозная проверка (платные вызовы):
 
    ```bash

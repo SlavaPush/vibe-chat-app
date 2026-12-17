@@ -31,6 +31,7 @@ NAMES = (
     "APP_VERSION",
     "RENDER_GIT_COMMIT",
     "WEB_DIST_DIR",
+    "APP_ENVIRONMENT",
 )
 
 
@@ -127,6 +128,12 @@ def test_version_prefers_app_version_then_render_commit(env):
     assert app_version() == "4bd1e4f"
     env(APP_VERSION="v-explicit")
     assert app_version() == "v-explicit"
+
+
+def test_environment_name_is_optional(env):
+    assert load_settings().app_environment == ""
+    env(APP_ENVIRONMENT="demo-a")
+    assert load_settings().app_environment == "demo-a"
 
 
 def request_with(

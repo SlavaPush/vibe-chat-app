@@ -1,10 +1,16 @@
+from pathlib import Path
+
 import pytest
 from conftest import settings_for
 from fastapi.testclient import TestClient
 
-from app.main import create_app
+from app.main import ENVIRONMENT_META, VERSION_META, create_app
 
-INDEX = '<!doctype html><html><head><meta name="app-version" content="dev" /></head><body></body></html>'
+INDEX = (
+    '<!doctype html><html><head><meta name="app-version" content="dev" />'
+    '<meta name="app-environment" content="" /></head><body></body></html>'
+)
+WEB_INDEX = Path(__file__).resolve().parents[2] / "web" / "index.html"
 API_ERROR_KEYS = {"code", "message", "retryable", "operation_id"}
 
 
@@ -35,7 +41,19 @@ def test_index_is_served_with_server_version(dist, monkeypatch):
         assert response.headers["content-type"].startswith("text/html")
         assert response.headers["cache-control"] == "no-cache"
         assert '<meta name="app-version" content="4bd1e4f" />' in response.text
-    assert client.get("/api/version").json() == {"version": "4bd1e4f"}
+        assert '<meta name="app-environment" content="" />' in response.text
+    assert client.get("/api/version").json()["version"] == "4bd1e4f"
+
+
+def test_index_contains_escaped_environment_name(dist):
+    assert '<meta name="app-environment" content="stage" />' in web_client(dist, app_environment="stage").get("/").text
+    page = web_client(dist, app_environment='"><script>').get("/").text
+    assert '<meta name="app-environment" content="&quot;&gt;&lt;script&gt;" />' in page
+
+
+@pytest.mark.parametrize("meta", [VERSION_META, ENVIRONMENT_META])
+def test_web_index_has_each_meta_once(meta):
+    assert WEB_INDEX.read_text(encoding="utf-8").count(f"<meta {meta} />") == 1
 
 
 def test_assets_have_long_cache_and_root_files_are_served(dist):

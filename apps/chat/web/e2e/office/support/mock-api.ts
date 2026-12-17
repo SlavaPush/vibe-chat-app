@@ -49,7 +49,7 @@ export const fixtures = {
       { id: 'gpt-image-2.5-flare', provider: 'openai', label: 'GPT Image 2.5 Flare', kind: 'image', selectable: false },
     ],
   },
-  version: { version: 'dev' },
+  version: { version: 'dev', commit: null, instance: 'c0a7f1de-93b4-4e52-8d16-2f5b7a90e3c4' },
   conversation,
   newConversation,
   conversations: { items: [conversation] },
