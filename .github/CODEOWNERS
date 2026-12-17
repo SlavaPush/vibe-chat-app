@@ -1,7 +1,5 @@
 /.github/ @SlavaPush
 
-/apps/office/ @SlavaPush
-
 /apps/chat/api/ @SlavaPush
 /apps/chat/contracts/ @SlavaPush
 /apps/chat/infra/ @SlavaPush

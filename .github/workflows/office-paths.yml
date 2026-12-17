@@ -20,10 +20,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: git fetch --no-tags origin "$HEAD_SHA"
+      - uses: actions/checkout@v7
+        with:
+          repository: SlavaPush/vibe-studio
+          ref: b23d73feb3656e3bad826a4e6bb68e03506272be
+          path: vibe-studio
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.2
         with:
-          working-directory: apps/office/api
+          working-directory: vibe-studio/apps/office/api
       - run: uv sync --locked
-        working-directory: apps/office/api
+        working-directory: vibe-studio/apps/office/api
       - run: uv run python -m scripts.check_branch --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$HEAD_SHA"
-        working-directory: apps/office/api
+        working-directory: vibe-studio/apps/office/api
