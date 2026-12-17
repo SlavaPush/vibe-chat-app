@@ -102,6 +102,8 @@ UI-токены — CSS-переменные shadcn/ui в `src/index.css`: па�
    docker compose -f infra/docker-compose.yml up -d
    ```
 
+   Данные PostgreSQL 17 лежат в томе `postgres17-data`. Прежний том `postgres-data` версии 16 больше не подключается.
+
 3. Запустить API на порту `8001`. Схема БД применяется при старте.
 
    ```bash
