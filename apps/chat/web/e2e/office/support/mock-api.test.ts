@@ -185,7 +185,7 @@ describe('mockApi', () => {
     const call = await api({
       'GET /api/conversations': { body: { items: [] } },
       'GET /api/conversations/{id}/messages': ({ params }) => ({ status: 404, body: { id: params.id } }),
-      'GET /api/me': { status: 401, body: contractExamples.ApiError[2] },
+      'GET /api/me': { status: 401, body: contractExamples.ApiError.find((error) => error.code === 'unauthorized') },
     })
     expect(json(await call('GET', '/api/conversations'))).toEqual({ items: [] })
     const messages = await call('GET', '/api/conversations/abc/messages')

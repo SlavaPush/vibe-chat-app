@@ -1,8 +1,8 @@
 """Сквозная smoke-проверка чата через HTTP к запущенному API (реальные платные вызовы моделей).
 
-Запуск из каталога api: uv run python scripts/smoke_chat.py [--base-url http://127.0.0.1:8001] [--origin http://localhost:5173] [--code КОД] [--second-code КОД]
-Коды одноразовые, нужны два неиспользованных кода: --code (VIBE_ACCESS_CODE) и --second-code (VIBE_ACCESS_CODE_2), из параметров,
-окружения или ../.env; коды создаются скриптом access_codes.py. Значение --origin должно входить в ALLOWED_ORIGINS сервера.
+Запускайте `uv run python scripts/smoke_chat.py` из каталога `api`.
+Задайте две пары переменных окружения `VIBE_LOGIN`, `VIBE_PASSWORD` и `VIBE_LOGIN_2`, `VIBE_PASSWORD_2`.
+Значение `--origin` должно входить в `ALLOWED_ORIGINS` сервера.
 Cookie сеанса читается из Set-Cookie и передаётся заголовком Cookie, поэтому Secure cookie работает и по http://127.0.0.1.
 Код возврата: 0 — все проверки прошли; 1 — есть ошибки.
 """
@@ -14,24 +14,10 @@ import sys
 import time
 import uuid
 from http.cookies import SimpleCookie
-from pathlib import Path
 
 import httpx
 
 TERMINAL = {"completed", "refused", "check_unavailable", "failed", "cancelled"}
-
-
-def load_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    if not path.exists():
-        return values
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
 
 
 def report(**fields) -> None:
@@ -39,17 +25,19 @@ def report(**fields) -> None:
 
 
 class Session:
-    def __init__(self, client: httpx.Client, origin: str, code: str) -> None:
+    def __init__(self, client: httpx.Client, origin: str, credentials: dict) -> None:
         self.client = client
-        response = client.post("/api/demo-session", json={"code": code}, headers={"Origin": origin})
+        response = client.post("/api/session", json=credentials, headers={"Origin": origin})
         response.raise_for_status()
         cookie = SimpleCookie()
         for header in response.headers.get_list("set-cookie"):
             cookie.load(header)
-        if "vc_session" not in cookie:
-            raise RuntimeError("cookie vc_session не установлена")
+        name = "__Host-vc_session" if "__Host-vc_session" in cookie else "vc_session"
+        if name not in cookie:
+            raise RuntimeError("Сервер не установил cookie сеанса.")
+        client.cookies.clear()
         self.headers = {
-            "Cookie": f"vc_session={cookie['vc_session'].value}",
+            "Cookie": f"{name}={cookie[name].value}",
             "X-CSRF-Token": response.json()["csrf_token"],
             "Origin": origin,
         }
@@ -91,14 +79,11 @@ def main() -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8001")
     parser.add_argument("--origin", default="http://localhost:5173")
     parser.add_argument("--timeout", type=float, default=240)
-    parser.add_argument("--code")
-    parser.add_argument("--second-code")
     args = parser.parse_args()
-    env = load_env(Path(__file__).resolve().parents[2] / ".env")
-    code = args.code or os.environ.get("VIBE_ACCESS_CODE") or env.get("VIBE_ACCESS_CODE")
-    second_code = args.second_code or os.environ.get("VIBE_ACCESS_CODE_2") or env.get("VIBE_ACCESS_CODE_2")
-    if not code or not second_code:
-        report(ok=None, skipped="коды доступа не заданы (--code и --second-code или VIBE_ACCESS_CODE и VIBE_ACCESS_CODE_2)")
+    first = {"login": os.getenv("VIBE_LOGIN"), "password": os.getenv("VIBE_PASSWORD")}
+    second = {"login": os.getenv("VIBE_LOGIN_2"), "password": os.getenv("VIBE_PASSWORD_2")}
+    if not all(first.values()) or not all(second.values()):
+        report(ok=None, skipped="Для проверки нужны логины и пароли двух участников.")
         return 1
 
     results: list[bool] = []
@@ -108,13 +93,13 @@ def main() -> int:
         report(step=step, ok=ok, **fields)
 
     with httpx.Client(base_url=args.base_url, timeout=60) as client:
-        alice = Session(client, args.origin, code)
+        alice = Session(client, args.origin, first)
         me = alice.get("/api/me")
         check("session", me.status_code == 200 and me.json()["user_id"] == alice.user_id, status=me.status_code)
-        again = client.post("/api/demo-session", json={"code": code}, headers={"Origin": args.origin})
-        check("single_use", again.status_code == 401, status=again.status_code)
-
         conversation_id = alice.conversation()
+        again = Session(client, args.origin, first)
+        history = again.get("/api/conversations").json()["items"]
+        check("repeat_login", again.user_id == alice.user_id and any(c["id"] == conversation_id for c in history))
         scenarios = [
             ("simple", "Привет! Ответь одним коротким предложением.", "auto", "completed"),
             ("complex", "Подробно сравни быструю сортировку, сортировку слиянием и пирамидальную: сложность, память, устойчивость.", "auto", "completed"),
@@ -172,14 +157,15 @@ def main() -> int:
             else:
                 check("image_url", False, error="asset missing")
 
-        bob = Session(client, args.origin, second_code)
+        bob = Session(client, args.origin, second)
         foreign = [bob.get(f"/api/conversations/{conversation_id}/messages")]
         for run in runs.values():
             foreign += [bob.get(f"/api/runs/{run['id']}"), bob.get(f"/api/runs/{run['id']}/events")]
         if asset_id:
             foreign.append(bob.get(f"/api/assets/{asset_id}/url"))
         check("isolation", all(response.status_code == 404 for response in foreign), statuses=[r.status_code for r in foreign])
-        check("isolation_list", bob.get("/api/conversations").json() == {"items": []})
+        history = bob.get("/api/conversations").json()["items"]
+        check("isolation_list", all(c["id"] != conversation_id for c in history))
 
     report(summary=True, passed=sum(results), failed=len(results) - sum(results))
     return 0 if all(results) else 1

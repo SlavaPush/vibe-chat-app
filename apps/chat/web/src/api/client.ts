@@ -4,10 +4,12 @@ import type {
   Conversation,
   ConversationList,
   CreateRunRequest,
+  LogoutResponse,
   MessageList,
   ModelCatalog,
   Run,
   Session,
+  SessionRequest,
 } from './types'
 
 export class ApiRequestError extends Error {
@@ -56,7 +58,7 @@ export function createApiClient(fetchImpl: typeof fetch = (...args) => fetch(...
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = {}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
-    if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken
+    if (method !== 'GET' && path !== '/api/session' && csrfToken) headers['X-CSRF-Token'] = csrfToken
     let response: Response
     try {
       response = await fetchImpl(path, {
@@ -88,9 +90,8 @@ export function createApiClient(fetchImpl: typeof fetch = (...args) => fetch(...
   return {
     models: () => request<ModelCatalog>('GET', '/api/models'),
     me: () => request<Session>('GET', '/api/me').then(remember),
-    createSession: (code: string) =>
-      request<Session>('POST', '/api/demo-session', { code }).then(remember),
-    logout: () => request<Record<string, never>>('POST', '/api/logout'),
+    createSession: (body: SessionRequest) => request<Session>('POST', '/api/session', body).then(remember),
+    logout: () => request<LogoutResponse>('POST', '/api/logout'),
     forgetSession: () => {
       csrfToken = null
     },

@@ -1,5 +1,5 @@
 import { ApiRequestError, isNetworkError, type ApiClient } from '@/api/client'
-import type { ApiError, Message, MessageList, Run, RunEvent, RunEventType, RunStatus, Session } from '@/api/types'
+import type { ApiError, Message, MessageList, Run, RunEvent, RunEventType, RunStatus, Session, SessionRequest } from '@/api/types'
 import type { SendResult } from './assistantAdapter'
 import {
   activeRunId,
@@ -407,8 +407,8 @@ export function createChatController(
       await restoreQueue()
     },
 
-    async signIn(code: string) {
-      signIn(await api.createSession(code))
+    async signIn(credentials: SessionRequest) {
+      signIn(await api.createSession(credentials))
       await restoreQueue()
     },
 

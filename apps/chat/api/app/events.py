@@ -8,7 +8,7 @@ from datetime import timezone
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
-from app.auth import COOKIE, CurrentUser, active_session, current_user
+from app.auth import STATUS_TTL, CurrentUser, access_operation, access_row, active_session, current_user
 from app.conversations import ACTIVE_STATUSES
 from app.db import fetch_all, fetch_one
 from app.errors import AppError
@@ -60,6 +60,32 @@ def start_seq(request: Request, after_seq: int | None) -> int:
     return max(after_seq or 0, 0)
 
 
+class EventStream(StreamingResponse):
+    def __init__(self, request: Request, content):
+        self.request = request
+        super().__init__(
+            content,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    async def watch_session(self):
+        deadline = time.monotonic() + STATUS_TTL
+        while True:
+            await asyncio.sleep(deadline - time.monotonic())
+            deadline += STATUS_TTL
+            await active_session(self.request, fresh=True)
+
+    async def stream_response(self, send):
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                watcher = tasks.create_task(self.watch_session())
+                await super().stream_response(send)
+                watcher.cancel()
+        except* AppError:
+            await send({"type": "http.response.body", "body": b""})
+
+
 @router.get("/api/runs/{run_id}/events")
 async def run_events(
     run_id: uuid.UUID, request: Request, after_seq: int | None = None, user: CurrentUser = Depends(current_user)
@@ -67,44 +93,41 @@ async def run_events(
     run_id = str(run_id)
     pool = request.app.state.pool
     bus: EventBus = request.app.state.bus
-    async with pool.connection() as conn:
-        run = await fetch_one(
-            conn, "SELECT id FROM runs WHERE id = %s AND user_id = %s", (run_id, user.user_id)
-        )
+    run = await access_row(pool, "SELECT id FROM runs WHERE id = %s AND user_id = %s", (run_id, user.user_id))
     if run is None:
         raise AppError("not_found")
     last = start_seq(request, after_seq)
-    token = request.cookies.get(COOKIE)
+
+    @access_operation
+    async def read_events():
+        async with pool.connection() as conn:
+            status = await fetch_one(conn, "SELECT status FROM runs WHERE id = %s", (run_id,))
+            rows = await fetch_all(
+                conn,
+                "SELECT id, run_id, seq, type, payload, created_at FROM run_events WHERE run_id = %s AND seq > %s ORDER BY seq",
+                (run_id, last),
+            )
+        return status, rows
 
     async def stream():
         nonlocal last
         idle_since = time.monotonic()
         while True:
-            async with pool.connection() as conn:
-                if await active_session(conn, token) is None:
-                    return
-                status = await fetch_one(conn, "SELECT status FROM runs WHERE id = %s", (run_id,))
-                rows = await fetch_all(
-                    conn,
-                    "SELECT id, run_id, seq, type, payload, created_at FROM run_events WHERE run_id = %s AND seq > %s ORDER BY seq",
-                    (run_id, last),
-                )
+            status, rows = await read_events()
             for row in rows:
+                await active_session(request)
                 last = row["seq"]
                 yield format_event(row)
                 if row["type"] in TERMINAL_EVENTS:
                     return
-            if not rows and status["status"] not in ACTIVE_STATUSES:
+            if not rows and (not status or status["status"] not in ACTIVE_STATUSES):
                 return
             if rows:
                 idle_since = time.monotonic()
             elif time.monotonic() - idle_since >= PING_SECONDS:
+                await active_session(request)
                 idle_since = time.monotonic()
                 yield ": ping\n\n"
             await bus.wait(run_id, POLL_SECONDS)
 
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return EventStream(request, stream())

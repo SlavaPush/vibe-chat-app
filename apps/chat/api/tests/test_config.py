@@ -4,7 +4,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from conftest import DEMO_CODE, add_code, client_for, make_app
+from conftest import CREDENTIALS, client_for, make_app
 from starlette.requests import Request
 
 from app import config
@@ -197,54 +197,35 @@ def test_client_ip_falls_back_to_connection_address():
     assert client_ip(request_with([""])) == "10.0.0.9"
 
 
-def fresh_codes(db) -> list[str]:
-    codes = [f"code-{index}" for index in range(4)]
-    for code in codes:
-        add_code(db, code, code)
-    return codes
-
-
-def test_spoofed_forwarded_prefix_does_not_change_session_source(db):
-    codes = fresh_codes(db)
-    with client_for(make_app(db, trust_proxy_headers=True, sessions_per_hour=2)) as client:
+@pytest.mark.parametrize(
+    ("source", "forwarded"),
+    [
+        ("xff_from_end", "198.51.100.{index}, {address}"),
+        ("xff_first", "{address}, 198.51.100.{index}, 10.0.0.{index}"),
+    ],
+)
+def test_spoofed_forwarded_element_does_not_change_session_source(db, source, forwarded):
+    with client_for(make_app(db, trust_proxy_headers=True, client_ip_source=source)) as client:
         statuses = [
             client.post(
-                "/api/demo-session",
-                json={"code": codes[index]},
-                headers={"X-Forwarded-For": f"198.51.100.{index}, 203.0.113.5"},
+                "/api/session",
+                json={**CREDENTIALS, "login": "unknown"},
+                headers={"X-Forwarded-For": forwarded.format(index=index, address="203.0.113.5")},
             ).status_code
-            for index in range(3)
+            for index in range(6)
         ]
         other = client.post(
-            "/api/demo-session", json={"code": codes[3]}, headers={"X-Forwarded-For": "203.0.113.6"}
+            "/api/session", json={**CREDENTIALS, "login": "unknown"},
+            headers={"X-Forwarded-For": forwarded.format(index=1, address="203.0.113.6")},
         )
-    assert statuses == [201, 201, 429]
-    assert other.status_code == 201
-
-
-def test_spoofed_forwarded_suffix_does_not_change_session_source_with_first_element(db):
-    codes = fresh_codes(db)
-    app = make_app(db, trust_proxy_headers=True, client_ip_source="xff_first", sessions_per_hour=2)
-    with client_for(app) as client:
-        statuses = [
-            client.post(
-                "/api/demo-session",
-                json={"code": codes[index]},
-                headers={"X-Forwarded-For": f"203.0.113.5, 198.51.100.{index}, 10.0.0.{index}"},
-            ).status_code
-            for index in range(3)
-        ]
-        other = client.post(
-            "/api/demo-session", json={"code": codes[3]}, headers={"X-Forwarded-For": "203.0.113.6, 198.51.100.1"}
-        )
-    assert statuses == [201, 201, 429]
-    assert other.status_code == 201
+    assert statuses == [401] * 5 + [429]
+    assert other.status_code == 401
 
 
 def test_forwarded_chain_is_not_logged_by_default(db, caplog):
     caplog.set_level(logging.INFO)
     with client_for(make_app(db, trust_proxy_headers=True)) as client:
-        client.post("/api/demo-session", json={"code": DEMO_CODE}, headers={"X-Forwarded-For": "203.0.113.5"})
+        client.post("/api/session", json=CREDENTIALS, headers={"X-Forwarded-For": "203.0.113.5"})
     assert not [record for record in caplog.records if "forwarded chain" in record.getMessage()]
 
 
@@ -254,8 +235,8 @@ def test_forwarded_chain_log_has_hashes_without_addresses(db, caplog):
     app = make_app(db, trust_proxy_headers=True, log_forwarded_chain=True)
     with client_for(app) as client:
         response = client.post(
-            "/api/demo-session",
-            json={"code": DEMO_CODE},
+            "/api/session",
+            json=CREDENTIALS,
             headers=[
                 ("X-Forwarded-For", f"{addresses[0]}, {addresses[1]}"),
                 ("X-Forwarded-For", addresses[2]),

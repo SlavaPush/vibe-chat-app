@@ -11,8 +11,9 @@ from app.schemas import ApiError, ErrorCode
 log = logging.getLogger("vibe_chat")
 
 MESSAGES: dict[str, str] = {
-    "unauthorized": "Сеанс не найден или истёк. Введите код доступа.",
-    "invalid_demo_code": "Неверный код доступа.",
+    "unauthorized": "Сеанс не найден или истёк. Войдите по логину и паролю.",
+    "invalid_credentials": "Неверный логин или пароль.",
+    "access_unavailable": "Проверка доступа временно недоступна. Повторите позже.",
     "csrf_failed": "Запрос отклонён проверкой безопасности. Обновите страницу.",
     "not_found": "Объект не найден.",
     "validation_error": "Запрос не соответствует формату.",
@@ -28,10 +29,11 @@ MESSAGES: dict[str, str] = {
     "service_unavailable": "Сервис временно недоступен. Повторите позже.",
     "internal_error": "Внутренняя ошибка сервера.",
 }
-RETRYABLE = {"rate_limited", "provider_unavailable", "storage_unavailable", "service_unavailable"}
+RETRYABLE = {"access_unavailable", "rate_limited", "provider_unavailable", "storage_unavailable", "service_unavailable"}
 STATUS = {
     "unauthorized": 401,
-    "invalid_demo_code": 401,
+    "invalid_credentials": 401,
+    "access_unavailable": 503,
     "csrf_failed": 403,
     "not_found": 404,
     "validation_error": 422,
@@ -59,10 +61,11 @@ def api_error(code: ErrorCode, message: str | None = None) -> ApiError:
 
 
 class AppError(Exception):
-    def __init__(self, code: ErrorCode, message: str | None = None):
+    def __init__(self, code: ErrorCode, message: str | None = None, *, retry_after: int | None = None):
         super().__init__(code)
         self.code = code
         self.message = message
+        self.retry_after = retry_after
 
 
 def _response(error: ApiError, status: int) -> JSONResponse:
@@ -72,7 +75,10 @@ def _response(error: ApiError, status: int) -> JSONResponse:
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        return _response(api_error(exc.code, exc.message), STATUS[exc.code])
+        response = _response(api_error(exc.code, exc.message), STATUS[exc.code])
+        if exc.retry_after is not None:
+            response.headers["Retry-After"] = str(exc.retry_after)
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:

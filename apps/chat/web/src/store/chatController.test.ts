@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiRequestError, createApiClient, type ApiClient } from '@/api/client'
 import type { ApiError, Conversation, CreateRunRequest, Message, MessageList, RunEvent } from '@/api/types'
+import { contractExamples } from '@/mocks/contract-examples'
 import { CONVERSATION_ID, switchedRunEvents, testRun, testState } from '@/test/fixtures'
 import { createChatController } from './chatController'
 import { createChatStore, initialChatState, NO_CONVERSATION, type QueuedMessage } from './conversations'
@@ -67,6 +68,26 @@ function setup(api: ApiClient) {
 }
 
 describe('createChatController', () => {
+  it('отправляет логин и пароль без прежнего CSRF-токена и использует новый токен для выхода', async () => {
+    const credentials = contractExamples.SessionRequest[0]
+    const session = contractExamples.Session[0]
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ...session, csrf_token: crypto.randomUUID() }))
+      .mockResolvedValueOnce(Response.json(session, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({}))
+    const api = createApiClient(fetchImpl)
+    await api.me()
+    await api.createSession(credentials)
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, '/api/session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    })
+    await api.logout()
+    expect(fetchImpl.mock.calls[2][1]?.headers).toEqual({ 'X-CSRF-Token': session.csrf_token })
+  })
+
   it('без сеанса показывает экран входа', async () => {
     const { store, controller } = setup(fakeApi({ me: vi.fn().mockRejectedValue(error(401, 'unauthorized')) }))
     await controller.start()
@@ -182,7 +203,7 @@ describe('createChatController', () => {
     expect(store.getState().errors[NO_CONVERSATION]?.code).toBe('service_unavailable')
     expect(store.getState().sessionChecked).toBe(true)
 
-    await controller.signIn('code')
+    await controller.signIn(contractExamples.SessionRequest[0])
     expect(store.getState().errors[NO_CONVERSATION]).toBeUndefined()
     expect(store.getState().conversations).toEqual([conversation])
   })

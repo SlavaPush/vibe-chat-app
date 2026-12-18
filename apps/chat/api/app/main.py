@@ -1,3 +1,4 @@
+import asyncio
 import html
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,6 +14,7 @@ from app.config import APP_INSTANCE, Settings, app_commit, app_version, load_set
 from app.db import apply_schema, open_pool
 from app.errors import api_error, install_error_handlers
 from app.executor import Executor
+from app.login_limiter import SessionRateLimiter
 from app.models_catalog import MODEL_CATALOG
 from app.providers import Providers
 from app.schemas import Health, ModelCatalog, VersionInfo
@@ -34,7 +36,9 @@ async def lifespan(app: FastAPI):
     if owns_storage:
         state.storage = Storage(state.settings)
     state.bus = events.EventBus()
-    state.session_limiter = auth.SessionRateLimiter()
+    state.session_limiter = SessionRateLimiter()
+    state.password_slots = asyncio.Semaphore(2)
+    state.access_cache = {}
     state.executor = Executor(state.pool, state.settings, state.providers, state.storage, state.bus)
     await state.executor.start()
     try:

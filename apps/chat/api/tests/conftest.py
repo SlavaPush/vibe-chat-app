@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import os
+import secrets
 import time
 import uuid
 from pathlib import Path
@@ -11,61 +12,87 @@ import httpx2
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import sql as pg_sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
 from app import retry
-from app.auth import access_code_hash
 from app.config import Settings
 from app.main import create_app
 from app.providers import Classification, TextResult, Usage
 from app.storage import StorageError
 
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://vibe:vibe@127.0.0.1:5432/vibe_test")
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
+MIGRATIONS = Path(__file__).with_name("migrations")
+EXAMPLES = json.loads((MIGRATIONS.parents[2] / "contracts" / "password-examples.json").read_text(encoding="utf-8"))
+CREDENTIALS = {"login": "maria", "password": EXAMPLES["verify"][0]["password"]}
+QUOTA_SALT = secrets.token_hex(32)
+COOKIE = "__Host-vc_session"
 SCHEMA = Path(__file__).resolve().parents[1] / "app" / "schema.sql"
 ORIGIN = "https://testserver"
-DEMO_CODE = "test-demo-code"
-DEMO_LABEL = "demo"
 PNG = b"\x89PNG\r\n\x1a\nfake-image"
-TABLES = "budget_reservations, run_events, attempts, messages, assets, runs, conversations, sessions, users, access_codes"
+TABLES = "budget_reservations, run_events, attempts, messages, assets, runs, conversations, sessions, users"
 TERMINAL = {"completed", "refused", "check_unavailable", "failed", "cancelled"}
 
 
 @pytest.fixture(scope="session")
 def database_url() -> str:
     params = conninfo_to_dict(TEST_DATABASE_URL)
-    name = params["dbname"]
-    try:
-        with psycopg.connect(make_conninfo(**{**params, "dbname": "postgres"}), autocommit=True) as conn:
-            exists = conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone()
-            if not exists:
-                conn.execute(f'CREATE DATABASE "{name}"')
-    except psycopg.OperationalError as error:
-        pytest.fail(
-            f"PostgreSQL для тестов недоступна ({type(error).__name__}). "
-            "Запустите docker compose -f infra/docker-compose.yml up -d или задайте TEST_DATABASE_URL.",
-            pytrace=False,
-        )
-    with psycopg.connect(TEST_DATABASE_URL, autocommit=True) as conn:
+    name = params.get("dbname", "")
+    if not name.endswith("_test"):
+        pytest.fail("Задайте TEST_DATABASE_URL отдельного экземпляра PostgreSQL с именем базы на _test.", pytrace=False)
+    with psycopg.connect(TEST_DATABASE_URL, dbname="postgres", autocommit=True) as conn:
+        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
+            conn.execute(pg_sql.SQL("CREATE DATABASE {}").format(pg_sql.Identifier(name)))
+    with psycopg.connect(TEST_DATABASE_URL) as conn:
+        for role in ("registry_owner", "registry_admin", "chat_demo_a", "office", "qa_api", "qa_runner"):
+            if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+                conn.execute(pg_sql.SQL("CREATE ROLE {}").format(pg_sql.Identifier(role)))
+        if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'chat_stage'").fetchone():
+            conn.execute(
+                pg_sql.SQL("CREATE ROLE chat_stage LOGIN PASSWORD {}").format(pg_sql.Literal(params.get("password")))
+            )
+        conn.execute("CREATE SCHEMA IF NOT EXISTS chat_stage AUTHORIZATION chat_stage")
+        conn.execute("CREATE SCHEMA IF NOT EXISTS access AUTHORIZATION registry_owner")
+        conn.execute("CREATE SCHEMA IF NOT EXISTS environments AUTHORIZATION registry_owner")
+        conn.execute("SET LOCAL ROLE registry_owner")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS access.migrations (
+                name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()
+            )
+        """)
+        for path in sorted(MIGRATIONS.glob("*.sql")):
+            if not conn.execute("SELECT 1 FROM access.migrations WHERE name = %s", (path.stem,)).fetchone():
+                conn.execute(path.read_text(encoding="utf-8"))
+                conn.execute("INSERT INTO access.migrations (name) VALUES (%s)", (path.stem,))
+        conn.execute("""
+            INSERT INTO access.applications (role_name, app, environment)
+            VALUES ('chat_stage', 'chat', 'stage') ON CONFLICT DO NOTHING
+        """)
+    url = make_conninfo(TEST_DATABASE_URL, user="chat_stage", options="-c search_path=chat_stage")
+    with psycopg.connect(url) as conn:
         conn.execute(SCHEMA.read_text(encoding="utf-8"))
-    return TEST_DATABASE_URL
+    return url
 
 
 @pytest.fixture
 def db(database_url, monkeypatch) -> str:
     monkeypatch.setattr(retry, "BASE_DELAY", 0.0)
-    with psycopg.connect(database_url, autocommit=True) as conn:
-        conn.execute(f"TRUNCATE {TABLES} CASCADE")
-    add_code(database_url, DEMO_LABEL, DEMO_CODE)
+    sql(database_url, f"TRUNCATE {TABLES} CASCADE")
+    sql(TEST_DATABASE_URL, "TRUNCATE access.events, access.accounts")
+    add_account(CREDENTIALS["login"])
     return database_url
 
 
-def add_code(database_url: str, label: str, code: str) -> None:
-    with psycopg.connect(database_url, autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO access_codes (id, label, code_hash) VALUES (%s, %s, %s)",
-            (str(uuid.uuid4()), label, access_code_hash(code)),
-        )
+def add_account(login: str):
+    return sql(
+        TEST_DATABASE_URL,
+        """
+        INSERT INTO access.accounts (login, display_name, kind, password_hash, created_by)
+        VALUES (%s, %s, 'participant', %s, 'admin') RETURNING id
+        """,
+        (login, login, EXAMPLES["verify"][0]["hash"]),
+    )[0][0]
 
 
 def sql(database_url: str, query: str, params=()):
@@ -207,7 +234,7 @@ def settings_for(database_url: str, **overrides) -> Settings:
     values = dict(
         database_url=database_url,
         allowed_origins=(ORIGIN,),
-        quota_salt="test-salt",
+        quota_salt=QUOTA_SALT,
     )
     values.update(overrides)
     return Settings(**values)
@@ -228,7 +255,7 @@ class User:
         self.id = user_id
 
     def headers(self, extra: dict | None = None) -> dict:
-        return {"Cookie": f"vc_session={self.token}", "X-CSRF-Token": self.csrf, **(extra or {})}
+        return {"Cookie": f"{COOKIE}={self.token}", "X-CSRF-Token": self.csrf, **(extra or {})}
 
     def get(self, path: str, **kwargs):
         return self.client.get(path, headers=self.headers(kwargs.pop("headers", None)), **kwargs)
@@ -275,13 +302,13 @@ class User:
         ]
 
 
-def login(client: TestClient, code: str | None = None) -> User:
-    if code is None:
-        code = uuid.uuid4().hex
-        add_code(client.app.state.settings.database_url, code, code)
-    response = client.post("/api/demo-session", json={"code": code})
+def login(client: TestClient, username: str | None = None) -> User:
+    if username is None:
+        username = uuid.uuid4().hex
+        add_account(username)
+    response = client.post("/api/session", json={**CREDENTIALS, "login": username})
     assert response.status_code == 201, response.text
-    token = response.cookies.get("vc_session")
+    token = response.cookies[COOKIE]
     client.cookies.clear()
     body = response.json()
     return User(client, token, body["csrf_token"], body["user_id"])
@@ -305,16 +332,20 @@ def seed_run(
     events: list[str] = ("accepted",),
 ) -> dict:
     ids = {name: str(uuid.uuid4()) for name in ("user", "conversation", "message", "run", "assistant", "asset")}
-    ids["token"] = f"token-{ids['user']}"
-    ids["csrf"] = "seed-csrf"
+    ids["token"] = secrets.token_urlsafe()
+    ids["csrf"] = secrets.token_hex(16)
+    account_id = add_account(uuid.uuid4().hex)
     with psycopg.connect(database_url, autocommit=True) as conn:
         conn.execute(
-            "INSERT INTO users (id, source_hash, access_code_id) VALUES (%s, 'seed', (SELECT id FROM access_codes WHERE label = %s))",
-            (ids["user"], DEMO_LABEL),
+            "INSERT INTO users (id, source_hash, account_id) VALUES (%s, 'seed', %s)",
+            (ids["user"], account_id),
         )
         conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, csrf_token, expires_at) VALUES (%s, %s, %s, now() + interval '1 day')",
-            (hashlib.sha256(ids["token"].encode()).hexdigest(), ids["user"], ids["csrf"]),
+            """
+            INSERT INTO sessions (token_hash, user_id, account_id, access_version, suspension_seq, csrf_token, expires_at)
+            VALUES (%s, %s, %s, 1, 0, %s, now() + interval '1 day')
+            """,
+            (hashlib.sha256(ids["token"].encode()).hexdigest(), ids["user"], account_id, ids["csrf"]),
         )
         conn.execute(
             "INSERT INTO conversations (id, user_id, title) VALUES (%s, %s, 'Диалог')", (ids["conversation"], ids["user"])

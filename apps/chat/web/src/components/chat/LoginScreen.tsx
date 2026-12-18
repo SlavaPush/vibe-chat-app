@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { ApiRequestError } from '@/api/client'
+import type { SessionRequest } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -7,23 +8,26 @@ import { Label } from '@/components/ui/label'
 import { ThemeToggle } from '@/components/ThemeToggle'
 
 interface LoginScreenProps {
-  onSubmit: (code: string) => Promise<void>
+  onSubmit: (credentials: SessionRequest) => Promise<void>
 }
 
 export function LoginScreen({ onSubmit }: LoginScreenProps) {
-  const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!code.trim()) {
-      setError('Введите код доступа.')
+    const data = new FormData(event.currentTarget)
+    const login = String(data.get('login') ?? '')
+    const password = String(data.get('password') ?? '')
+    if (!login.trim() || !password) {
+      setError('Введите логин и пароль.')
       return
     }
+    setError(null)
     setPending(true)
     try {
-      await onSubmit(code.trim())
+      await onSubmit({ login, password })
     } catch (reason) {
       setError(reason instanceof ApiRequestError ? reason.error.message : 'Не удалось войти. Повторите позже.')
       setPending(false)
@@ -40,21 +44,35 @@ export function LoginScreen({ onSubmit }: LoginScreenProps) {
           <CardTitle>
             <h1>Вход в vibe-chat</h1>
           </CardTitle>
-          <CardDescription>Введите код доступа от организатора.</CardDescription>
+          <CardDescription>Введите логин и пароль, которые выдал организатор.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} noValidate className="flex flex-col gap-3">
-            <Label htmlFor="demo-code">Код доступа</Label>
+            <Label htmlFor="login">Логин</Label>
             <Input
-              id="demo-code"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
+              id="login"
+              name="login"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={64}
+              required
               aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'demo-code-error' : undefined}
-              autoComplete="off"
+              aria-describedby={error ? 'login-error' : undefined}
+            />
+            <Label htmlFor="password">Пароль</Label>
+            <Input
+              id="password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              maxLength={128}
+              required
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? 'login-error' : undefined}
             />
             {error && (
-              <p id="demo-code-error" role="alert" className="text-sm [overflow-wrap:anywhere] text-destructive">
+              <p id="login-error" role="alert" className="text-sm [overflow-wrap:anywhere] text-destructive">
                 {error}
               </p>
             )}
@@ -66,15 +84,8 @@ export function LoginScreen({ onSubmit }: LoginScreenProps) {
             <h2 id="access-info-title" className="font-medium text-foreground">
               Как работает доступ
             </h2>
-            <p>
-              Это демонстрационный проект. Вместо регистрации и паролей здесь используются одноразовые коды доступа. Так
-              ограничивается круг участников и расход на запросы к моделям.
-            </p>
-            <p>Код выдаёт организатор. Код действует для одного входа.</p>
-            <p>
-              История диалогов хранится в этом браузере. После удаления cookie, закрытия окна инкогнито или на другом
-              устройстве нужен новый код. Прежняя история будет недоступна.
-            </p>
+            <p>При повторном входе вы увидите свои диалоги на любом устройстве.</p>
+            <p>Сеанс действует семь дней. Выход завершает сеанс только в этом браузере.</p>
           </section>
         </CardContent>
       </Card>
