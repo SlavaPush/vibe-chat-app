@@ -121,6 +121,24 @@ def test_periodic_check_cancels_queued_run_without_free_slots(db, monkeypatch):
         assert app.state.providers.calls == []
 
 
+def test_run_of_profile_without_account_is_cancelled(db):
+    ids = seed_run(db, status="queued")
+    other = seed_run(db, status="queued")
+    sql(db, "ALTER TABLE users ALTER account_id DROP NOT NULL")
+    try:
+        sql(db, "UPDATE users SET account_id = NULL WHERE id = %s", (ids["user"],))
+        app = make_app(db)
+        with client_for(app):
+            assert_access_cancelled(db, ids["run"])
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and sql(db, "SELECT 1 FROM runs WHERE status IN ('queued', 'running')"):
+                time.sleep(0.02)
+            assert sql(db, "SELECT status FROM runs WHERE id = %s", (other["run"],)) == [("completed",)]
+    finally:
+        sql(db, "TRUNCATE users CASCADE")
+        sql(db, "ALTER TABLE users ALTER account_id SET NOT NULL")
+
+
 def test_locked_run_does_not_delay_other_cancellations(db, monkeypatch):
     monkeypatch.setattr(executor, "STATUS_TTL", 0.2)
     monkeypatch.setattr(auth, "ACCESS_TIMEOUT", 0.3)

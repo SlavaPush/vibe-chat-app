@@ -41,8 +41,8 @@ SAVE_CHARS = 400
 RUNS_WITH_ACCESS = """
 SELECT r.*, s.state = 'active' AND s.suspension_seq = r.suspension_seq AS access_ok, s.is_test
 FROM runs r JOIN users u ON u.id = r.user_id
-LEFT JOIN LATERAL (
-    SELECT * FROM access.account_status(u.account_id) WHERE u.account_id IS NOT NULL
+LEFT JOIN LATERAL access.account_status(
+    COALESCE(u.account_id, '00000000-0000-0000-0000-000000000000')
 ) s ON true
 """
 ACCESS_CANCELLED = "Запрос отменён из-за изменения доступа к учётной записи."
