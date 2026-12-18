@@ -9,6 +9,7 @@ from datetime import datetime
 
 import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 from conftest import (
     COOKIE,
     CREDENTIALS,
@@ -17,9 +18,11 @@ from conftest import (
     TEST_DATABASE_URL,
     change_access,
     client_for,
+    create_test_account,
     login,
     make_app,
     registry,
+    runner,
     seed_run,
     seeded_user,
     sql,
@@ -168,15 +171,20 @@ def test_status_cache_never_denies_login_or_skips_session(db, monkeypatch):
         assert sql(db, "SELECT count(*) FROM sessions") == [(2,)]
 
 
-def test_test_account_expiry_visibility_and_local_cookie(db):
-    registry("""
-        UPDATE access.accounts SET kind = 'test', login = 'test-0123456789abcdef', created_by = 'qa_runner',
-            environment = 'demo-a', messages_allowed = 0, expires_at = now() + interval '30 minutes'
-    """)
-    body = {**CREDENTIALS, "login": "test-0123456789abcdef"}
-    with client_for(make_app(db, cookie_secure=False)) as client:
-        assert client.post("/api/session", json=body).status_code == 401
-        expires = registry("UPDATE access.accounts SET environment = 'stage' RETURNING expires_at")[0][0]
+def test_test_account_visibility_and_local_cookie(db):
+    _, username, expires = create_test_account()
+    body = {**CREDENTIALS, "login": username}
+    demo = make_conninfo(db, user="chat_demo_a", options="-c search_path=chat_demo_a")
+    with client_for(make_app(db, cookie_secure=False)) as client, client_for(make_app(demo)) as other:
+        sql(demo, "TRUNCATE users CASCADE")
+        assert login(other, "maria").get("/api/me").status_code == 200
+        denied = other.post("/api/session", json=body)
+        assert denied.status_code == 401
+        assert "set-cookie" not in denied.headers
+        assert denied.json()["code"] == "invalid_credentials"
+        assert registry("SELECT reason, account_id FROM access.events WHERE event = 'login_denied'") == [
+            ("unknown_login", None)
+        ]
         response = client.post("/api/session", json=body)
         assert response.status_code == 201
         assert "vc_session" in response.cookies
@@ -184,8 +192,38 @@ def test_test_account_expiry_visibility_and_local_cookie(db):
         assert datetime.fromisoformat(response.json()["expires_at"]) == expires
         assert client.get("/api/me").status_code == 200
         assert client.post("/api/logout", headers={"X-CSRF-Token": response.json()["csrf_token"]}).status_code == 200
-        registry("UPDATE access.accounts SET expires_at = now()")
-        assert client.post("/api/session", json=body).status_code == 401
+
+
+@pytest.mark.parametrize("reason", ["revoked", "expired"])
+def test_test_account_loses_password_and_cookie_immediately(db, reason):
+    account_id, username, expires = create_test_account()
+    with client_for(make_app(db)) as client:
+        user = login(client, username)
+        assert sql(db, "SELECT expires_at FROM sessions") == [(expires,)]
+        assert user.get("/api/me").status_code == 200
+        if reason == "revoked":
+            assert runner("SELECT access.revoke_test_user(%s)", (account_id,)) == [(True,)]
+        else:
+            registry("UPDATE access.accounts SET expires_at = now() WHERE id = %s", (account_id,))
+        denied = user.get("/api/me")
+        assert denied.status_code == 401
+        assert denied.json()["code"] == "unauthorized"
+        response = client.post("/api/session", json={**CREDENTIALS, "login": username})
+        assert response.status_code == 401
+        assert "set-cookie" not in response.headers
+        assert response.json()["code"] == "invalid_credentials"
+        assert registry("SELECT reason FROM access.events WHERE event = 'login_denied'") == [(reason,)]
+
+
+def test_successful_test_logins_release_source_limit(db):
+    with client_for(make_app(db)) as client:
+        for _ in range(31):
+            _, username, _ = create_test_account()
+            login(client, username)
+        for _ in range(5):
+            response = client.post("/api/session", json={"login": username, "password": secrets.token_hex()})
+            assert response.status_code == 401
+        assert client.post("/api/session", json={**CREDENTIALS, "login": username}).status_code == 429
 
 
 def test_outages_do_not_consume_attempts_or_remove_sessions(db):

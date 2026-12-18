@@ -39,11 +39,11 @@ SAVE_SECONDS = 0.3
 SAVE_CHARS = 400
 
 RUNS_WITH_ACCESS = """
-SELECT r.*, CASE WHEN u.account_id IS NOT NULL THEN (
-    SELECT s.state = 'active' AND s.suspension_seq = r.suspension_seq
-    FROM access.account_status(u.account_id) s
-) END AS access_ok
+SELECT r.*, s.state = 'active' AND s.suspension_seq = r.suspension_seq AS access_ok, s.is_test
 FROM runs r JOIN users u ON u.id = r.user_id
+LEFT JOIN LATERAL (
+    SELECT * FROM access.account_status(u.account_id) WHERE u.account_id IS NOT NULL
+) s ON true
 """
 ACCESS_CANCELLED = "Запрос отменён из-за изменения доступа к учётной записи."
 
@@ -76,6 +76,7 @@ class CheckFailed(Exception):
 class RunContext:
     run_id: str
     lease: str
+    is_test: bool
     cancel_requested: bool = False
     cancel_message: str | None = None
     lease_lost: bool = False
@@ -376,7 +377,7 @@ class Executor:
                     """,
                     (lease, self.lease_seconds, row["id"]),
                 )
-                return RunContext(str(row["id"]), lease)
+                return RunContext(str(row["id"]), lease, row["is_test"])
         self.bus.notify(str(row["id"]))
         self.wake()
         return None
@@ -532,6 +533,8 @@ class Executor:
         succeeded = next((row for row in attempts if row["purpose"] == "main" and row["status"] == "succeeded"), None)
         if succeeded is None:
             plan = route(run["requested_model"], run["intent"], run["complexity"])
+            if ctx.is_test and plan.targets[0].is_image:
+                raise budget.QuotaExceeded()
             if not await self._main(ctx, run, plan, text, build_context(history)):
                 return
         await self._complete(ctx)

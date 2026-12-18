@@ -43,6 +43,7 @@ class CurrentUser:
     expires_at: datetime
     source_hash: str
     suspension_seq: int
+    messages_allowed: int | None
 
 
 def forwarded_chain(request: Request) -> list[str]:
@@ -137,6 +138,8 @@ async def require_paid_operations(conn) -> None:
 
 
 def cache_active_status(cache: dict, status: dict, started: float) -> None:
+    if status["is_test"]:
+        return
     account_id = status["account_id"]
     current = cache.get(account_id)
     if current and current[0] > started:
@@ -166,6 +169,7 @@ async def active_session(request: Request, *, fresh: bool = False) -> dict:
         now = time.monotonic()
         if not fresh and cached and now - cached[0] < STATUS_TTL and cached[1] == row["access_version"]:
             row["suspension_seq"] = cached[2]
+            row["messages_allowed"] = None
             return row
         status = await fetch_one(conn, "SELECT * FROM access.account_status(%s)", (account_id,))
     if not status or status["state"] != "active":
@@ -175,12 +179,16 @@ async def active_session(request: Request, *, fresh: bool = False) -> dict:
     if status["access_version"] != row["access_version"]:
         raise AppError("unauthorized")
     row["suspension_seq"] = status["suspension_seq"]
+    row["messages_allowed"] = status["messages_allowed"]
     return row
 
 
 async def current_user(request: Request) -> CurrentUser:
     row = await active_session(request)
-    return CurrentUser(str(row["user_id"]), row["csrf_token"], row["expires_at"], source_hash(request), row["suspension_seq"])
+    return CurrentUser(
+        str(row["user_id"]), row["csrf_token"], row["expires_at"], source_hash(request),
+        row["suspension_seq"], row["messages_allowed"],
+    )
 
 
 async def mutating_user(request: Request, user: CurrentUser = Depends(current_user)) -> CurrentUser:
