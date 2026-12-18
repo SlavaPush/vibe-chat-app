@@ -1,6 +1,7 @@
 export type ErrorCode =
   | 'unauthorized'
-  | 'invalid_demo_code'
+  | 'invalid_credentials'
+  | 'access_unavailable'
   | 'csrf_failed'
   | 'not_found'
   | 'validation_error'
@@ -50,9 +51,12 @@ export interface ApiError {
   operation_id: string
 }
 
-export interface DemoSessionRequest {
-  code: string
+export interface SessionRequest {
+  login: string
+  password: string
 }
+
+export type LogoutResponse = Record<string, never>
 
 export interface Session {
   user_id: string

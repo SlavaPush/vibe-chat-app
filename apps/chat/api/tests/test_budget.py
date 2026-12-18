@@ -115,3 +115,51 @@ def test_parallel_requests_do_not_exceed_source_limits(db):
                 user.wait(response.json()["id"])
     assert sql(db, "SELECT count(*) FROM budget_reservations WHERE purpose = 'run'") == [(3,)]
     assert charged(db) <= limit
+
+
+def test_participant_quota_follows_profile_across_sessions_and_restart(db):
+    settings = dict(user_limits=Limits(1, 5, 10_000_000))
+    with client_for(make_app(db, **settings)) as client:
+        login(client, "maria").ask("Привет")
+        second = login(client, "maria")
+        response = second.send(second.conversation(), "Привет")
+        assert response.status_code == 429
+        assert response.json()["code"] == "quota_exceeded"
+    with client_for(make_app(db, **settings)) as client:
+        third = login(client, "maria")
+        assert third.send(third.conversation(), "Привет").status_code == 429
+        other = login(client)
+        assert other.send(other.conversation(), "Привет").status_code == 202
+
+
+def test_parallel_sessions_of_one_profile_do_not_exceed_participant_limit(db):
+    with client_for(make_app(db, user_limits=Limits(1, 5, 10_000_000))) as client:
+        users = [login(client, "maria") for _ in range(6)]
+        conversations = [user.conversation() for user in users]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            responses = list(pool.map(lambda pair: pair[0].send(pair[1], "Привет"), zip(users, conversations)))
+        accepted = [response for response in responses if response.status_code == 202]
+        assert len(accepted) == 1
+        assert {response.json()["code"] for response in responses if response.status_code != 202} <= {"quota_exceeded", "rate_limited"}
+        for user, response in zip(users, responses):
+            if response.status_code == 202:
+                user.wait(response.json()["id"])
+
+
+def test_executor_images_and_tokens_count_toward_profile(db):
+    with client_for(make_app(db, user_limits=Limits(60, 1, 10_000_000))) as client:
+        assert login(client, "maria").ask("Нарисуй кота")["status"] == "completed"
+        run = login(client, "maria").ask("Нарисуй собаку")
+        assert run["status"] == "failed"
+        assert run["error"]["code"] == "quota_exceeded"
+
+    used = sql(
+        db,
+        "SELECT sum(CASE WHEN state = 'settled' THEN input_tokens + output_tokens ELSE reserved_tokens END) FROM budget_reservations",
+    )[0][0]
+    providers = FakeProviders()
+    with client_for(make_app(db, providers, user_limits=Limits(60, 5, used + 10))) as client:
+        run = login(client, "maria").ask("Привет")
+        assert run["status"] == "failed"
+        assert run["error"]["code"] == "quota_exceeded"
+        assert providers.count("classifier") == 0

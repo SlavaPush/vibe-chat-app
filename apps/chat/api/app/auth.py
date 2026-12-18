@@ -1,30 +1,34 @@
+import asyncio
 import hashlib
 import hmac
 import ipaddress
 import logging
 import secrets
 import time
-import uuid
-from collections import defaultdict, deque
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 
+import psycopg
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.db import fetch_one
 from app.errors import AppError
-from app.schemas import DemoSessionRequest, Session
+from app.passwords import hash_password, normalize_login, verify_password
+from app.schemas import LogoutResponse, Session, SessionRequest
 
-COOKIE = "vc_session"
 SESSION_DAYS = 7
+STATUS_TTL = 5
+ACCESS_TIMEOUT = 2
+PASSWORD_WAIT = 5
+DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 FORWARDED_HEADERS = ("x-forwarded-for", "x-real-ip", "true-client-ip", "cf-connecting-ip", "forwarded")
 
 SESSION_SQL = """
-SELECT s.user_id, s.csrf_token, s.expires_at
-FROM sessions s
-JOIN users u ON u.id = s.user_id
-JOIN access_codes c ON c.id = u.access_code_id
-WHERE s.token_hash = %s AND s.expires_at > now() AND c.revoked_at IS NULL
+SELECT s.user_id, s.account_id, s.access_version, s.suspension_seq, s.csrf_token, s.expires_at
+FROM sessions s JOIN users u ON u.id = s.user_id AND u.account_id = s.account_id
+WHERE s.token_hash = %s AND s.expires_at > now()
 """
 
 log = logging.getLogger("uvicorn.error")
@@ -91,44 +95,80 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def access_code_hash(code: str) -> str:
-    normalized = "".join(code.split()).replace("-", "").lower()
-    return hashlib.sha256(normalized.encode()).hexdigest()
-
-
-async def active_session(conn, token: str) -> dict | None:
-    return await fetch_one(conn, SESSION_SQL, (token_hash(token),))
+def cookie_name(request: Request) -> str:
+    return "__Host-vc_session" if request.app.state.settings.cookie_secure else "vc_session"
 
 
 def check_origin(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if origin not in request.app.state.settings.allowed_origins:
+    origins = request.headers.getlist("origin")
+    if len(origins) != 1 or origins[0] not in request.app.state.settings.allowed_origins:
         raise AppError("csrf_failed")
 
 
-class SessionRateLimiter:
-    def __init__(self) -> None:
-        self.created: dict[str, deque[float]] = defaultdict(deque)
+def access_operation(operation):
+    @wraps(operation)
+    async def timed(*args, **kwargs):
+        task = asyncio.create_task(operation(*args, **kwargs))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout=ACCESS_TIMEOUT)
+        except (psycopg.Error, OSError):
+            raise AppError("access_unavailable") from None
+        finally:
+            if not task.done():
+                task.cancel()
+                task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
 
-    def allow(self, source: str, limit: int) -> bool:
+    return timed
+
+
+@access_operation
+async def access_row(pool, query: str, params: tuple) -> dict | None:
+    async with pool.connection() as conn:
+        return await fetch_one(conn, query, params)
+
+
+def cache_active_status(cache: dict, status: dict, started: float) -> None:
+    account_id = status["account_id"]
+    current = cache.get(account_id)
+    if current and current[0] > started:
+        return
+    entry = (started, status["access_version"])
+    cache[account_id] = entry
+
+    def expire():
+        if cache.get(account_id) is entry:
+            del cache[account_id]
+
+    asyncio.get_running_loop().call_later(STATUS_TTL - (time.monotonic() - started), expire)
+
+
+@access_operation
+async def active_session(request: Request, *, fresh: bool = False) -> dict:
+    token = request.cookies.get(cookie_name(request))
+    if not token:
+        raise AppError("unauthorized")
+    state = request.app.state
+    async with state.pool.connection() as conn:
+        row = await fetch_one(conn, SESSION_SQL, (token_hash(token),))
+        if row is None:
+            raise AppError("unauthorized")
+        account_id = row["account_id"]
+        cached = state.access_cache.get(account_id)
         now = time.monotonic()
-        window = self.created[source]
-        while window and now - window[0] > 3600:
-            window.popleft()
-        if len(window) >= limit:
-            return False
-        window.append(now)
-        return True
+        if not fresh and cached and now - cached[0] < STATUS_TTL and cached[1] == row["access_version"]:
+            return row
+        status = await fetch_one(conn, "SELECT * FROM access.account_status(%s)", (account_id,))
+    if not status or status["state"] != "active":
+        state.access_cache.pop(account_id, None)
+        raise AppError("unauthorized")
+    cache_active_status(state.access_cache, status, now)
+    if status["access_version"] != row["access_version"]:
+        raise AppError("unauthorized")
+    return row
 
 
 async def current_user(request: Request) -> CurrentUser:
-    token = request.cookies.get(COOKIE)
-    if not token:
-        raise AppError("unauthorized")
-    async with request.app.state.pool.connection() as conn:
-        row = await active_session(conn, token)
-    if row is None:
-        raise AppError("unauthorized")
+    row = await active_session(request)
     return CurrentUser(str(row["user_id"]), row["csrf_token"], row["expires_at"], source_hash(request))
 
 
@@ -140,45 +180,72 @@ async def mutating_user(request: Request, user: CurrentUser = Depends(current_us
     return user
 
 
-@router.post("/api/demo-session", status_code=201)
-async def create_session(body: DemoSessionRequest, request: Request, response: Response) -> Session:
-    check_origin(request)
-    settings = request.app.state.settings
-    source = source_hash(request)
-    if settings.log_forwarded_chain:
-        log_forwarded_chain(request, source)
-    if not request.app.state.session_limiter.allow(source, settings.sessions_per_hour):
-        raise AppError("rate_limited")
+async def authenticate(state, body: SessionRequest) -> tuple[float, dict]:
+    account = await access_row(state.pool, "SELECT * FROM access.login_lookup(%s)", (normalize_login(body.login),))
+    stored = account["password_hash"] if account else DUMMY_HASH
+    try:
+        await asyncio.wait_for(state.password_slots.acquire(), timeout=PASSWORD_WAIT)
+    except TimeoutError:
+        raise AppError("access_unavailable") from None
+    check = asyncio.create_task(asyncio.to_thread(verify_password, body.password, stored))
+    check.add_done_callback(lambda _: state.password_slots.release())
+    valid = await asyncio.shield(check)
+    args = (account["account_id"], account["access_version"], valid) if account else (None, None, False)
+    started = time.monotonic()
+    status = await access_row(state.pool, "SELECT * FROM access.login_finish(%s, %s, %s)", args)
+    if status is None:
+        raise AppError("invalid_credentials")
+    return started, status
 
-    user_id = str(uuid.uuid4())
-    token = secrets.token_urlsafe(32)
-    csrf = secrets.token_hex(16)
-    expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
+
+@access_operation
+async def save_session(request: Request, status: dict, source: str, token: str, csrf: str, expires: datetime) -> str:
+    account_id = status["account_id"]
     async with request.app.state.pool.connection() as conn:
-        code = await fetch_one(
+        if previous := request.cookies.get(cookie_name(request)):
+            await conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(previous),))
+        profile = await fetch_one(
             conn,
             """
-            UPDATE access_codes SET used_at = now()
-            WHERE code_hash = %s AND revoked_at IS NULL AND used_at IS NULL
+            INSERT INTO users (id, account_id, source_hash) VALUES (gen_random_uuid(), %s, %s)
+            ON CONFLICT (account_id) DO UPDATE SET source_hash = excluded.source_hash
             RETURNING id
             """,
-            (access_code_hash(body.code),),
-        )
-        if code is None:
-            raise AppError("invalid_demo_code")
-        await conn.execute(
-            "INSERT INTO users (id, source_hash, access_code_id) VALUES (%s, %s, %s)", (user_id, source, code["id"])
+            (account_id, source),
         )
         await conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, csrf_token, expires_at) VALUES (%s, %s, %s, %s)",
-            (token_hash(token), user_id, csrf, expires),
+            """
+            INSERT INTO sessions (token_hash, user_id, account_id, access_version, suspension_seq, csrf_token, expires_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (token_hash(token), profile["id"], account_id, status["access_version"], status["suspension_seq"], csrf, expires),
         )
+    return str(profile["id"])
+
+
+@router.post("/api/session", status_code=201, dependencies=[Depends(check_origin)])
+async def create_session(body: SessionRequest, request: Request, response: Response) -> Session:
+    state = request.app.state
+    source = source_hash(request)
+    if state.settings.log_forwarded_chain:
+        log_forwarded_chain(request, source)
+    pair = keyed_hash(request, source + body.login.strip().lower())
+    with state.session_limiter.attempt(source, pair):
+        started, status = await authenticate(state, body)
+        token = secrets.token_urlsafe(32)
+        csrf = secrets.token_hex(16)
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(days=SESSION_DAYS)
+        if status["expires_at"] is not None:
+            expires = min(expires, status["expires_at"])
+        user_id = await save_session(request, status, source, token, csrf, expires)
+        cache_active_status(state.access_cache, status, started)
     response.set_cookie(
-        COOKIE,
+        cookie_name(request),
         token,
-        max_age=SESSION_DAYS * 86400,
+        max_age=int((expires - now).total_seconds()),
         httponly=True,
-        secure=settings.cookie_secure,
+        secure=state.settings.cookie_secure,
         samesite="lax",
         path="/",
     )
@@ -193,15 +260,21 @@ async def me(user: CurrentUser = Depends(current_user)) -> Session:
 @router.post("/api/logout")
 @router.post("/api/auth/logout", include_in_schema=False)
 @router.post("/auth/logout", include_in_schema=False)
-async def logout(request: Request, response: Response, user: CurrentUser = Depends(mutating_user)) -> dict:
-    token = request.cookies.get(COOKIE, "")
-    async with request.app.state.pool.connection() as conn:
-        await conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(token),))
+async def logout(request: Request, response: Response, user: CurrentUser = Depends(mutating_user)) -> LogoutResponse:
+    name = cookie_name(request)
+    pool = request.app.state.pool
+    deleted = await access_row(
+        pool, "DELETE FROM sessions WHERE token_hash = %s RETURNING account_id", (token_hash(request.cookies[name]),)
+    )
+    if deleted is None:
+        raise AppError("unauthorized")
+    with suppress(AppError):
+        await access_row(pool, "SELECT access.record_logout(%s)", (deleted["account_id"],))
     response.delete_cookie(
-        COOKIE,
+        name,
         path="/",
         httponly=True,
         secure=request.app.state.settings.cookie_secure,
         samesite="lax",
     )
-    return {}
+    return LogoutResponse()

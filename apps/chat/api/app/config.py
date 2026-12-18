@@ -78,7 +78,6 @@ class Settings:
     user_limits: Limits = field(default_factory=lambda: Limits(60, 5, 1_000_000))
     source_limits: Limits = field(default_factory=lambda: Limits(300, 25, 5_000_000))
     service_limits: Limits = field(default_factory=lambda: Limits(1500, 100, 20_000_000))
-    sessions_per_hour: int = 20
 
 
 def public_database_host(url: str) -> bool:
@@ -150,5 +149,4 @@ def load_settings() -> Settings:
         user_limits=limits("USER", 60, 5, 1_000_000),
         source_limits=limits("SOURCE", 300, 25, 5_000_000),
         service_limits=limits("SERVICE", 1500, 100, 20_000_000),
-        sessions_per_hour=int(get("SESSIONS_PER_HOUR", "20")),
     )

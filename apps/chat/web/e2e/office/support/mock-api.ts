@@ -36,7 +36,7 @@ const newConversation = {
 export const fixtures = {
   session: {
     user_id: '7b0c2f3e-5d1a-4c8e-9f21-3a6d8e4b1c90',
-    expires_at: '2026-10-30T18:00:00Z',
+    expires_at: '2026-12-27T10:00:00Z',
     csrf_token: 'b4f1c9e27d3a48e6a0c5f8d1e2b3a4c5',
   },
   models: {
@@ -136,7 +136,7 @@ export async function mockApi(page: Page, overrides: MockOverrides = {}): Promis
 
   const defaults: MockOverrides = {
     'GET /api/me': { body: fixtures.session },
-    'POST /api/demo-session': { status: 201, body: fixtures.session },
+    'POST /api/session': { status: 201, body: fixtures.session },
     'GET /api/models': { body: fixtures.models },
     'GET /api/version': { body: fixtures.version },
     'GET /api/conversations': { body: fixtures.conversations },

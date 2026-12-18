@@ -1,35 +1,26 @@
-CREATE TABLE IF NOT EXISTS access_codes (
-    id uuid PRIMARY KEY,
-    label text NOT NULL UNIQUE,
-    code_hash text NOT NULL UNIQUE,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    revoked_at timestamptz
-);
-
 CREATE TABLE IF NOT EXISTS users (
     id uuid PRIMARY KEY,
+    account_id uuid NOT NULL UNIQUE,
     source_hash text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
-ALTER TABLE users ADD COLUMN IF NOT EXISTS access_code_id uuid REFERENCES access_codes (id);
-CREATE INDEX IF NOT EXISTS users_access_code ON users (access_code_id);
-
-ALTER TABLE access_codes ADD COLUMN IF NOT EXISTS used_at timestamptz;
-UPDATE access_codes c SET used_at = u.created_at
-FROM (SELECT access_code_id, min(created_at) AS created_at FROM users GROUP BY access_code_id) u
-WHERE u.access_code_id = c.id AND c.used_at IS NULL;
-
-ALTER TABLE access_codes ADD COLUMN IF NOT EXISTS office_used_at timestamptz;
-ALTER TABLE access_codes ADD COLUMN IF NOT EXISTS office_role text CHECK (office_role IN ('participant', 'admin'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_id uuid UNIQUE;
 
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash text PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES users (id),
+    account_id uuid NOT NULL,
+    access_version integer NOT NULL,
+    suspension_seq integer NOT NULL,
     csrf_token text NOT NULL,
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS account_id uuid;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS access_version integer;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS suspension_seq integer;
 
 CREATE TABLE IF NOT EXISTS conversations (
     id uuid PRIMARY KEY,
@@ -160,7 +151,6 @@ CREATE TABLE IF NOT EXISTS quota_locks (
 
 INSERT INTO quota_locks (name) VALUES ('service') ON CONFLICT DO NOTHING;
 
-ALTER TABLE access_codes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE conversations ENABLE ROW LEVEL SECURITY;

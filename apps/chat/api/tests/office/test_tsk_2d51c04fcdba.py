@@ -40,5 +40,5 @@ def test_logout_without_auth_returns_401(db):
     with client_for(app) as client:
         response = client.post(LOGOUT)
         assert response.status_code == 401, response.text
-        bad = client.post(LOGOUT, headers={"Cookie": "vc_session=bogus", "X-CSRF-Token": "x"})
+        bad = client.post(LOGOUT, headers={"Cookie": "__Host-vc_session=bogus", "X-CSRF-Token": "x"})
         assert bad.status_code == 401, bad.text

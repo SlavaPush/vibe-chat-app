@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiRequestError, type ApiClient } from '@/api/client'
+import { contractExamples } from '@/mocks/contract-examples'
 import { createChatController, type ChatController } from '@/store/chatController'
 import { createChatStore, initialChatState, NO_CONVERSATION } from '@/store/conversations'
 import { draftKey } from '@/store/drafts'
@@ -101,7 +102,7 @@ describe('App', () => {
     expect(logout).toHaveBeenCalledTimes(1)
     expect(forgetSession).toHaveBeenCalledTimes(1)
     expect(store.getState().session).toBeNull()
-    expect(screen.getByLabelText('Код доступа')).toBeInTheDocument()
+    expect(screen.getByLabelText('Логин')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Выйти' })).not.toBeInTheDocument()
   })
 
@@ -367,13 +368,13 @@ describe('App', () => {
     const starting = controller.start()
 
     expect(screen.getByRole('status')).toHaveTextContent('Загрузка…')
-    expect(screen.queryByLabelText('Код доступа')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Логин')).not.toBeInTheDocument()
 
     await act(async () => {
       reject(new ApiRequestError({ code: 'unauthorized', message: 'нет', retryable: false, operation_id: 'op' }, 401))
       await starting
     })
-    expect(screen.getByLabelText('Код доступа')).toBeInTheDocument()
+    expect(screen.getByLabelText('Логин')).toBeInTheDocument()
     expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument()
   })
 
@@ -434,7 +435,7 @@ describe('App', () => {
     await act(() => controller.start())
 
     expect(screen.getByRole('alert')).toHaveTextContent('Нет соединения с сервером.')
-    expect(screen.queryByLabelText('Код доступа')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Логин')).not.toBeInTheDocument()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Повторить' })))
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Сообщение' })).toBeInTheDocument())
     expect(me).toHaveBeenCalledTimes(2)
@@ -712,41 +713,46 @@ describe('App', () => {
     window.localStorage.clear()
   })
 
-  it('без сеанса показывает вход и ошибку неверного кода', async () => {
+  it('без сеанса показывает вход и ошибку входа', async () => {
     const signIn = vi.fn().mockRejectedValue(
       new ApiRequestError(
-        { code: 'invalid_demo_code', message: 'Неверный код доступа.', retryable: false, operation_id: 'op' },
+        { code: 'invalid_credentials', message: 'Неверный логин или пароль.', retryable: false, operation_id: 'op' },
         401,
       ),
     )
     const store = createChatStore({ ...testState(), session: null })
     render(<App store={store} controller={fakeController({ signIn })} />)
-    fireEvent.change(screen.getByLabelText('Код доступа'), { target: { value: 'wrong' } })
+    const { login, password } = contractExamples.SessionRequest[0]
+    fireEvent.change(screen.getByLabelText('Логин'), { target: { value: login } })
+    fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: password + ' ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Войти' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Неверный код доступа.')
-    expect(signIn).toHaveBeenCalledWith('wrong')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Неверный логин или пароль.')
+    expect(signIn).toHaveBeenCalledWith({ login, password: password + ' ' })
   })
 
-  it('экран входа объясняет одноразовые коды доступа', () => {
+  it('экран входа объясняет доступ к диалогам и срок сеанса', () => {
     const store = createChatStore({ ...testState(), session: null })
     render(<App store={store} controller={fakeController()} />)
     const info = screen.getByRole('region', { name: 'Как работает доступ' })
     expect(info).toBeVisible()
-    expect(info).toHaveTextContent('демонстрационный проект')
-    expect(info).toHaveTextContent('одноразовые коды доступа')
-    expect(info).toHaveTextContent('Код действует для одного входа.')
-    expect(info).toHaveTextContent('нужен новый код')
-    expect(info).toHaveTextContent('Прежняя история будет недоступна.')
+    expect(info).toHaveTextContent('свои диалоги на любом устройстве')
+    expect(info).toHaveTextContent('Сеанс действует семь дней.')
+    expect(info).toHaveTextContent('только в этом браузере')
   })
 
   const editableFields = (container: HTMLElement) =>
     Array.from(container.querySelectorAll('input, textarea, [contenteditable]'))
 
-  it('на экране входа единственное поле ввода — код доступа', () => {
+  it('в форме входа есть логин и скрытое поле пароля', () => {
     const store = createChatStore({ ...testState(), session: null })
     const { container } = render(<App store={store} controller={fakeController()} />)
-    expect(editableFields(container)).toEqual([screen.getByLabelText('Код доступа')])
-    expect(screen.getAllByRole('textbox')).toEqual([screen.getByLabelText('Код доступа')])
+    const login = screen.getByLabelText('Логин')
+    const password = screen.getByLabelText('Пароль')
+    expect(editableFields(container)).toEqual([login, password])
+    expect(login).toHaveAttribute('autocomplete', 'username')
+    expect(password).toHaveAttribute('autocomplete', 'current-password')
+    expect(password).toHaveAttribute('type', 'password')
+    expect(screen.getAllByRole('textbox')).toEqual([screen.getByLabelText('Логин')])
   })
 
   it('в чате поля ввода — только сообщение и название диалога при переименовании', () => {

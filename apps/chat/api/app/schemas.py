@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ErrorCode = Literal[
     "unauthorized",
-    "invalid_demo_code",
+    "invalid_credentials",
+    "access_unavailable",
     "csrf_failed",
     "not_found",
     "validation_error",
@@ -64,14 +65,19 @@ class ApiError(Schema):
     operation_id: str
 
 
-class DemoSessionRequest(Schema):
-    code: str = Field(min_length=1, max_length=128)
+class SessionRequest(Schema):
+    login: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class Session(Schema):
     user_id: str
     expires_at: datetime
     csrf_token: str
+
+
+class LogoutResponse(Schema):
+    pass
 
 
 class Conversation(Schema):
