@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from psycopg import errors as pg_errors
 
 from app import budget
-from app.auth import CurrentUser, current_user, mutating_user
+from app.auth import CurrentUser, access_operation, current_user, mutating_user, require_paid_operations
 from app.conversations import DEFAULT_TITLE, RUN_COLUMNS, TITLE_CHARS, owned_conversation, run_out
 from app.db import fetch_one
 from app.errors import AppError
@@ -36,6 +36,16 @@ async def existing_run(conn, user_id: str, key: str, digest: str) -> Run | None:
     return run_out(row)
 
 
+@access_operation
+async def check_new_run(pool, conversation_id: str, user_id: str, key: str, digest: str) -> Run | None:
+    async with pool.connection() as conn:
+        await owned_conversation(conn, conversation_id, user_id)
+        previous = await existing_run(conn, user_id, key, digest)
+        if previous is None:
+            await require_paid_operations(conn)
+        return previous
+
+
 async def owned_run(conn, run_id: str, user_id: str, lock: bool = False) -> dict:
     row = await fetch_one(
         conn,
@@ -58,24 +68,26 @@ async def create_run(
     conversation_id = str(conversation_id)
     digest = request_hash(conversation_id, body)
     pool = request.app.state.pool
+    previous = await check_new_run(pool, conversation_id, user.user_id, body.idempotency_key, digest)
+    if previous is not None:
+        response.status_code = 200
+        return previous
     try:
         async with pool.connection() as conn:
-            await owned_conversation(conn, conversation_id, user.user_id)
-            previous = await existing_run(conn, user.user_id, body.idempotency_key, digest)
-            if previous is not None:
-                response.status_code = 200
-                return previous
             run_id = str(uuid.uuid4())
             message_id = str(uuid.uuid4())
             row = await fetch_one(
                 conn,
                 f"""
                 INSERT INTO runs (id, user_id, conversation_id, source_hash, idempotency_key, request_hash,
-                                  status, requested_model, user_message_id)
-                VALUES (%s, %s, %s, %s, %s, %s, 'queued', %s, %s)
+                                  status, requested_model, user_message_id, suspension_seq)
+                VALUES (%s, %s, %s, %s, %s, %s, 'queued', %s, %s, %s)
                 RETURNING {RUN_COLUMNS}
                 """,
-                (run_id, user.user_id, conversation_id, user.source_hash, body.idempotency_key, digest, body.model, message_id),
+                (
+                    run_id, user.user_id, conversation_id, user.source_hash, body.idempotency_key, digest,
+                    body.model, message_id, user.suspension_seq,
+                ),
             )
             try:
                 await budget.reserve(

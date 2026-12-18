@@ -66,6 +66,7 @@ CREATE INDEX IF NOT EXISTS messages_conversation ON messages (conversation_id, p
 CREATE TABLE IF NOT EXISTS runs (
     id uuid PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES users (id),
+    suspension_seq integer NOT NULL,
     conversation_id uuid NOT NULL REFERENCES conversations (id),
     source_hash text NOT NULL,
     idempotency_key text NOT NULL,
@@ -89,6 +90,8 @@ CREATE TABLE IF NOT EXISTS runs (
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT runs_idempotency UNIQUE (user_id, idempotency_key)
 );
+
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS suspension_seq integer;
 
 CREATE UNIQUE INDEX IF NOT EXISTS runs_one_active ON runs (user_id) WHERE status IN ('queued', 'running');
 CREATE INDEX IF NOT EXISTS runs_queued ON runs (created_at) WHERE status = 'queued';

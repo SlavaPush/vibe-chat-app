@@ -42,6 +42,7 @@ class CurrentUser:
     csrf_token: str
     expires_at: datetime
     source_hash: str
+    suspension_seq: int
 
 
 def forwarded_chain(request: Request) -> list[str]:
@@ -127,12 +128,20 @@ async def access_row(pool, query: str, params: tuple) -> dict | None:
         return await fetch_one(conn, query, params)
 
 
+async def require_paid_operations(conn) -> None:
+    row = await fetch_one(conn, "SELECT access.paid_operations_allowed() AS allowed")
+    if row["allowed"] is None:
+        raise AppError("access_unavailable")
+    if not row["allowed"]:
+        raise AppError("paid_operations_stopped")
+
+
 def cache_active_status(cache: dict, status: dict, started: float) -> None:
     account_id = status["account_id"]
     current = cache.get(account_id)
     if current and current[0] > started:
         return
-    entry = (started, status["access_version"])
+    entry = (started, status["access_version"], status["suspension_seq"])
     cache[account_id] = entry
 
     def expire():
@@ -156,6 +165,7 @@ async def active_session(request: Request, *, fresh: bool = False) -> dict:
         cached = state.access_cache.get(account_id)
         now = time.monotonic()
         if not fresh and cached and now - cached[0] < STATUS_TTL and cached[1] == row["access_version"]:
+            row["suspension_seq"] = cached[2]
             return row
         status = await fetch_one(conn, "SELECT * FROM access.account_status(%s)", (account_id,))
     if not status or status["state"] != "active":
@@ -164,12 +174,13 @@ async def active_session(request: Request, *, fresh: bool = False) -> dict:
     cache_active_status(state.access_cache, status, now)
     if status["access_version"] != row["access_version"]:
         raise AppError("unauthorized")
+    row["suspension_seq"] = status["suspension_seq"]
     return row
 
 
 async def current_user(request: Request) -> CurrentUser:
     row = await active_session(request)
-    return CurrentUser(str(row["user_id"]), row["csrf_token"], row["expires_at"], source_hash(request))
+    return CurrentUser(str(row["user_id"]), row["csrf_token"], row["expires_at"], source_hash(request), row["suspension_seq"])
 
 
 async def mutating_user(request: Request, user: CurrentUser = Depends(current_user)) -> CurrentUser:

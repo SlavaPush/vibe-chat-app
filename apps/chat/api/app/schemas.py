@@ -9,6 +9,7 @@ ErrorCode = Literal[
     "unauthorized",
     "invalid_credentials",
     "access_unavailable",
+    "paid_operations_stopped",
     "csrf_failed",
     "not_found",
     "validation_error",
