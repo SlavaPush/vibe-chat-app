@@ -27,7 +27,7 @@ export interface QueuedMessage {
   createdAt: string
 }
 
-export type QueuePauseReason = 'failed' | 'cancelled' | 'check_unavailable' | 'request_failed'
+export type QueuePauseReason = 'failed' | 'cancelled' | 'check_unavailable' | 'request_failed' | 'session_changed'
 
 export interface QueuePause {
   reason: QueuePauseReason
@@ -38,6 +38,8 @@ export interface StoredQueue {
   items: QueuedMessage[]
   pause: QueuePause | null
   trackedRunId: string | null
+  expires_at: string | null
+  loginId: string
 }
 
 export const QUEUE_LIMIT = 5
@@ -248,6 +250,7 @@ export function createChatStore(initial: ChatState = initialChatState()) {
     state = next
     listeners.forEach((listener) => listener())
   }
+  const reset = () => ({ ...initialChatState(), models: state.models, updateAvailable: state.updateAvailable })
 
   return {
     getState: () => state,
@@ -264,7 +267,7 @@ export function createChatStore(initial: ChatState = initialChatState()) {
       set({ ...state, models })
     },
     checkSession() {
-      set({ ...state, sessionChecked: false, sessionError: null })
+      set(reset())
     },
     finishSessionCheck(error: ApiError | null = null) {
       set({ ...state, sessionChecked: true, sessionError: error })
@@ -272,12 +275,8 @@ export function createChatStore(initial: ChatState = initialChatState()) {
     setSending(sending: boolean, queuedId: string | null = null) {
       set({ ...state, sending, sendingQueuedId: sending ? queuedId : null })
     },
-    signIn(session: Session, stored?: StoredQueue) {
-      set(
-        stored
-          ? { ...state, session, queue: stored.items, queuePause: stored.pause, trackedRunId: stored.trackedRunId }
-          : { ...state, session },
-      )
+    signIn(session: Session, stored: StoredQueue) {
+      set({ ...reset(), session, queue: stored.items, queuePause: stored.pause, trackedRunId: stored.trackedRunId })
     },
     enqueue(item: QueuedMessage) {
       set({ ...state, queue: [...state.queue, item] })
@@ -321,13 +320,7 @@ export function createChatStore(initial: ChatState = initialChatState()) {
       })
     },
     signOut() {
-      set({
-        ...initialChatState(),
-        sessionChecked: true,
-        models: state.models,
-        selectedModel: state.selectedModel,
-        updateAvailable: state.updateAvailable,
-      })
+      set({ ...reset(), sessionChecked: true })
     },
     setConversations(conversations: Conversation[]) {
       set({ ...state, conversations })

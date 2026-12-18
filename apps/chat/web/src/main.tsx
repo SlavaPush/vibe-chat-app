@@ -11,7 +11,7 @@ import { initTheme } from './theme.ts'
 initTheme()
 
 const store = createChatStore()
-const controller = createChatController(store, createApiClient())
+const controller = createChatController(store, createApiClient(() => store.getState().session))
 void controller.start()
 watchVersion(buildVersion(), store.showUpdate)
 

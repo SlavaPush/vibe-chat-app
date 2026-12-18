@@ -65,6 +65,7 @@ interface ChatThreadProps {
 }
 
 export function ChatThread({ store, actions, loadAssetUrl, queue }: ChatThreadProps) {
+  const session = useChatState(store, (state) => state.session)
   const storageKey = useChatState(store, (state) =>
     draftKey(state.session?.user_id ?? '', state.activeConversationId),
   )
@@ -73,7 +74,8 @@ export function ChatThread({ store, actions, loadAssetUrl, queue }: ChatThreadPr
     () => ({
       ...actions,
       send: async (text) => {
-        const userId = store.getState().session?.user_id ?? ''
+        if (!session || session !== store.getState().session) return { sent: false, conversationId: null }
+        const userId = session.user_id
         let target = store.getState().activeConversationId
         writeLocal(draftKey(userId, target), '')
         let sent = false
@@ -85,7 +87,7 @@ export function ChatThread({ store, actions, loadAssetUrl, queue }: ChatThreadPr
         } finally {
           if (!sent) {
             const composer = runtimeRef.current?.thread.composer
-            if (composer && store.getState().activeConversationId === target) {
+            if (composer && store.getState().session === session && store.getState().activeConversationId === target) {
               composer.setText(joinDraft(text, composer.getState().text))
             } else {
               const key = draftKey(userId, target)
@@ -95,7 +97,7 @@ export function ChatThread({ store, actions, loadAssetUrl, queue }: ChatThreadPr
         }
       },
     }),
-    [actions, store],
+    [actions, session, store],
   )
   const runtime = useConversationRuntime(store, threadActions)
   useEffect(() => {

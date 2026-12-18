@@ -52,18 +52,18 @@ export function isNetworkError(error: unknown): boolean {
   return error instanceof ApiRequestError && error.status === 0
 }
 
-export function createApiClient(fetchImpl: typeof fetch = (...args) => fetch(...args)) {
-  let csrfToken: string | null = null
-
+export function createApiClient(getSession: () => Session | null, fetchImpl: typeof fetch = (...args) => fetch(...args)) {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = {}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const csrfToken = getSession()?.csrf_token
     if (method !== 'GET' && path !== '/api/session' && csrfToken) headers['X-CSRF-Token'] = csrfToken
     let response: Response
     try {
       response = await fetchImpl(path, {
         method,
         credentials: 'same-origin',
+        cache: 'no-store',
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
       })
@@ -82,19 +82,11 @@ export function createApiClient(fetchImpl: typeof fetch = (...args) => fetch(...
     return data as T
   }
 
-  const remember = (session: Session) => {
-    csrfToken = session.csrf_token
-    return session
-  }
-
   return {
     models: () => request<ModelCatalog>('GET', '/api/models'),
-    me: () => request<Session>('GET', '/api/me').then(remember),
-    createSession: (body: SessionRequest) => request<Session>('POST', '/api/session', body).then(remember),
+    me: () => request<Session>('GET', '/api/me'),
+    createSession: (body: SessionRequest) => request<Session>('POST', '/api/session', body),
     logout: () => request<LogoutResponse>('POST', '/api/logout'),
-    forgetSession: () => {
-      csrfToken = null
-    },
     conversations: () => request<ConversationList>('GET', '/api/conversations'),
     createConversation: () => request<Conversation>('POST', '/api/conversations', { title: null }),
     renameConversation: (id: string, title: string) =>

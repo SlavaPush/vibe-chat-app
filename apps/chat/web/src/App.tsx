@@ -20,6 +20,7 @@ import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '@/com
 import type { ConversationActions } from '@/store/assistantAdapter'
 import type { ChatController } from '@/store/chatController'
 import { hasActiveRun, NO_CONVERSATION, useChatState, type ChatStore } from '@/store/conversations'
+import { LOGIN_KEY } from '@/store/queueStorage'
 import { appEnvironment, buildVersion } from '@/store/versionWatch'
 
 interface AppProps {
@@ -59,6 +60,7 @@ export default function App({
   )
   const [updatePrompt, setUpdatePrompt] = useState<'pending' | 'open' | 'closed'>('pending')
   const [navOpen, setNavOpen] = useState(false)
+  if (navOpen && !state.session) setNavOpen(false)
   if (
     state.updateAvailable &&
     updatePrompt === 'pending' &&
@@ -72,6 +74,14 @@ export default function App({
   useEffect(() => {
     document.title = documentTitle
   }, [documentTitle])
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === LOGIN_KEY) void controller.start()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [controller])
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
@@ -94,7 +104,7 @@ export default function App({
       ) : state.sessionError ? (
         <SessionErrorNotice error={state.sessionError} onRetry={() => void controller.start()} />
       ) : state.session ? (
-        <Sheet open={navOpen} onOpenChange={setNavOpen}>
+        <Sheet key={`${state.session.user_id}:${state.session.expires_at}`} open={navOpen} onOpenChange={setNavOpen}>
           <a
             href={`#${COMPOSER_INPUT_ID}`}
             onClick={(event) => {

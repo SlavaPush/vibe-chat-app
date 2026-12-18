@@ -4,7 +4,8 @@ import { ApiRequestError, type ApiClient } from '@/api/client'
 import { contractExamples } from '@/mocks/contract-examples'
 import { createChatController, type ChatController } from '@/store/chatController'
 import { createChatStore, initialChatState, NO_CONVERSATION } from '@/store/conversations'
-import { draftKey } from '@/store/drafts'
+import { activeConversationKey, draftKey } from '@/store/drafts'
+import { readQueue } from '@/store/queueStorage'
 import { watchVersion } from '@/store/versionWatch'
 import { CONVERSATION_ID, switchedRunEvents, testRun, testState } from '@/test/fixtures'
 import App from './App'
@@ -93,17 +94,71 @@ describe('App', () => {
 
   it('после выхода из сеанса показывает экран входа', async () => {
     const logout = vi.fn().mockResolvedValue({})
-    const forgetSession = vi.fn()
-    const api = { logout, forgetSession } as unknown as ApiClient
+    const api = { logout } as unknown as ApiClient
     const store = createChatStore(testState())
     const controller = createChatController(store, api)
     render(<App store={store} controller={controller} />)
+    act(() => store.selectModel('claude-haiku-5-5'))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Выйти' })))
     expect(logout).toHaveBeenCalledTimes(1)
-    expect(forgetSession).toHaveBeenCalledTimes(1)
     expect(store.getState().session).toBeNull()
+    expect(store.getState().selectedModel).toBe('auto')
     expect(screen.getByLabelText('Логин')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Выйти' })).not.toBeInTheDocument()
+  })
+
+  it('после входа другого пользователя в той же вкладке показывает только его диалоги и черновики', async () => {
+    const state = testState()
+    const first = state.session!
+    const second = { ...first, user_id: 'second-user' }
+    const { run, userMessage } = testRun('run-first')
+    const other = { ...state.conversations[0], id: 'other', title: 'Диалог второго пользователя' }
+    const api = {
+      logout: vi.fn().mockResolvedValue({}),
+      createSession: vi.fn().mockResolvedValue(second),
+      conversations: vi.fn().mockResolvedValue({ items: [other] }),
+      messages: vi.fn().mockResolvedValue({ items: [], active_run_id: null, runs: [] }),
+      createRun: vi.fn(),
+    } as unknown as ApiClient
+    const store = createChatStore(state)
+    const controller = createChatController(store, api)
+    store.startRun(run, userMessage)
+    store.selectModel('claude-haiku-5-5')
+    await controller.selectConversation(CONVERSATION_ID)
+    await controller.send('Очередь первого')
+    store.pauseQueue({ reason: 'failed' })
+    window.localStorage.setItem(draftKey(second.user_id, other.id), 'Свой черновик')
+    render(<App store={store} controller={controller} />)
+    const composer = () => screen.getByRole('textbox', { name: 'Сообщение' })
+    const model = () => screen.getByRole('combobox', { name: 'Модель' })
+    fireEvent.change(composer(), { target: { value: 'Черновик первого' } })
+    expect(screen.getByText(userMessage.text)).toBeVisible()
+    expect(screen.getByText('Очередь первого')).toBeVisible()
+    expect(model()).toHaveTextContent('Claude Haiku 5.5')
+    expect(document.title).toContain(state.conversations[0].title)
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Выйти' })))
+    expect(document.title).toBe('vibe-chat')
+    const credentials = contractExamples.SessionRequest[0]
+    fireEvent.change(screen.getByLabelText('Логин'), { target: { value: credentials.login } })
+    fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: credentials.password } })
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Войти' })))
+
+    expect(store.getState().session).toEqual(second)
+    expect(screen.getByRole('heading', { name: other.title })).toBeVisible()
+    expect(document.title).toBe(`${other.title} — vibe-chat`)
+    expect(screen.queryByText(state.conversations[0].title)).not.toBeInTheDocument()
+    expect(screen.queryByText(userMessage.text)).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Очередь сообщений' })).not.toBeInTheDocument()
+    expect(composer()).toHaveValue('Свой черновик')
+    expect(model()).toHaveTextContent('Авто')
+    expect(store.getState().messages).toEqual({ [other.id]: [] })
+    expect(store.getState().runs).toEqual({})
+    expect(api.createRun).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem(activeConversationKey(first.user_id))).toBe(CONVERSATION_ID)
+    expect(window.localStorage.getItem(draftKey(first.user_id, CONVERSATION_ID))).toBe('Черновик первого')
+    expect(readQueue(first.user_id).items[0].text).toBe('Очередь первого')
+    window.localStorage.clear()
   })
 
   it('ссылка быстрого перехода переводит фокус на поле «Сообщение»', () => {
@@ -360,7 +415,6 @@ describe('App', () => {
     const api = {
       models: vi.fn().mockResolvedValue({ items: [] }),
       me: vi.fn().mockReturnValue(new Promise((_, fail) => (reject = fail))),
-      forgetSession: vi.fn(),
     } as unknown as ApiClient
     const store = createChatStore(initialChatState())
     const controller = createChatController(store, api)
@@ -517,6 +571,7 @@ describe('App', () => {
       .mockResolvedValueOnce(testRun('run-2').run)
     const api = {
       createRun,
+      me: vi.fn().mockResolvedValue(testState().session),
       conversations: vi.fn().mockResolvedValue({ items: testState().conversations }),
     } as unknown as ApiClient
     const store = createChatStore(testState())
@@ -780,6 +835,7 @@ describe('App', () => {
     const createRun = vi.fn().mockResolvedValueOnce(run).mockResolvedValueOnce(testRun('run-2').run)
     const api = {
       createRun,
+      me: vi.fn().mockResolvedValue(testState().session),
       conversations: vi.fn().mockResolvedValue({ items: testState().conversations }),
     } as unknown as ApiClient
     const store = createChatStore(testState())

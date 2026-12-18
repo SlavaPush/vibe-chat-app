@@ -1,7 +1,11 @@
 import type { ApiError, ModelChoice } from '@/api/types'
 import { QUEUE_LIMIT, type QueuedMessage, type QueuePause, type StoredQueue } from './conversations'
 
-const PAUSE_REASONS = new Set<QueuePause['reason']>(['failed', 'cancelled', 'check_unavailable', 'request_failed'])
+const PAUSE_REASONS = new Set<QueuePause['reason']>([
+  'failed', 'cancelled', 'check_unavailable', 'request_failed', 'session_changed',
+])
+
+export const LOGIN_KEY = 'vibe-chat:login'
 
 export function queueKey(userId: string): string {
   return `vibe-chat:queue:${userId}`
@@ -46,7 +50,7 @@ function readPause(value: unknown): QueuePause | null {
 }
 
 export function emptyQueue(): StoredQueue {
-  return { items: [], pause: null, trackedRunId: null }
+  return { items: [], pause: null, trackedRunId: null, expires_at: null, loginId: '' }
 }
 
 export function readQueue(userId: string): StoredQueue {
@@ -63,6 +67,8 @@ export function readQueue(userId: string): StoredQueue {
       items,
       pause: items.length > 0 ? readPause(value.pause) : null,
       trackedRunId: isString(value.trackedRunId) ? value.trackedRunId : null,
+      expires_at: isString(value.expires_at) ? value.expires_at : null,
+      loginId: isString(value.loginId) ? value.loginId : '',
     }
   } catch {
     return emptyQueue()

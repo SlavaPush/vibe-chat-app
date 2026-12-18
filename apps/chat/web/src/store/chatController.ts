@@ -11,9 +11,10 @@ import {
   type ChatStore,
   type QueuedMessage,
   type QueuePause,
+  type StoredQueue,
 } from './conversations'
 import { activeConversationKey, readLocal, writeLocal } from './drafts'
-import { readQueue, writeQueue } from './queueStorage'
+import { LOGIN_KEY, readQueue, writeQueue } from './queueStorage'
 
 const EVENT_TYPES: RunEventType[] = [
   'accepted',
@@ -58,7 +59,10 @@ export function createChatController(
   openEvents: EventSourceFactory = (url) => new EventSource(url),
 ) {
   const sources = new Map<string, EventSource>()
+  const retries = new Set<number>()
   const loading = new Map<string, Promise<void>>()
+  let loginId = readLocal(LOGIN_KEY)
+  let previousQueue: Pick<StoredQueue, 'expires_at' | 'loginId'> | null = null
   let generation = 0
   let restoring = false
   let creating: Promise<string | null> | null = null
@@ -80,7 +84,13 @@ export function createChatController(
       return
     }
     persisted = { queue, queuePause, trackedRunId }
-    writeQueue(session.user_id, { items: queue, pause: queuePause, trackedRunId })
+    if (queuePause?.reason !== 'session_changed') previousQueue = null
+    writeQueue(session.user_id, {
+      items: queue,
+      pause: queuePause,
+      trackedRunId,
+      ...(previousQueue ?? { expires_at: session.expires_at, loginId }),
+    })
   })
 
   function close(runId: string) {
@@ -93,18 +103,21 @@ export function createChatController(
     if (userId) writeLocal(activeConversationKey(userId), id)
   }
 
-  function signIn(session: Session) {
-    restoring = true
-    store.signIn(session, readQueue(session.user_id))
-  }
-
-  function signOut() {
+  function resetSession() {
     generation += 1
     restoring = false
     creating = null
+    createFailure = null
+    persisted = null
+    previousQueue = null
     for (const runId of [...sources.keys()]) close(runId)
+    for (const timer of retries) window.clearTimeout(timer)
+    retries.clear()
     loading.clear()
-    api.forgetSession()
+  }
+
+  function signOut() {
+    resetSession()
     store.signOut()
   }
 
@@ -118,7 +131,8 @@ export function createChatController(
   }
 
   function pauseQueue(pause: QueuePause) {
-    if (store.getState().queue.length > 0) store.pauseQueue(pause)
+    const { queue, queuePause } = store.getState()
+    if (queue.length > 0 && queuePause?.reason !== 'session_changed') store.pauseQueue(pause)
   }
 
   function finishRun(runId: string, status: RunStatus) {
@@ -134,6 +148,7 @@ export function createChatController(
     const source = openEvents(`/api/runs/${runId}/events${query}`)
     sources.set(runId, source)
     const onEvent = (message: MessageEvent<string>) => {
+      if (sources.get(runId) !== source) return
       const event = JSON.parse(message.data) as RunEvent
       store.dispatch(event)
       if (!TERMINAL_EVENTS.has(event.type)) return
@@ -145,25 +160,36 @@ export function createChatController(
     source.onerror = () => {
       if (source.readyState !== EventSource.CLOSED || sources.get(runId) !== source) return
       close(runId)
-      void resume(runId, generation, 0)
+      scheduleResume(runId, generation, 0)
     }
   }
 
+  function scheduleResume(runId: string, session: number, attempt: number) {
+    const timer = window.setTimeout(() => {
+      retries.delete(timer)
+      void resume(runId, session, attempt)
+    }, RESUME_DELAYS[Math.min(attempt, RESUME_DELAYS.length - 1)])
+    retries.add(timer)
+  }
+
   async function resume(runId: string, session: number, attempt: number) {
-    await new Promise((resolve) => setTimeout(resolve, RESUME_DELAYS[Math.min(attempt, RESUME_DELAYS.length - 1)]))
     if (session !== generation || sources.has(runId)) return
     try {
       const run = await api.run(runId)
+      if (session !== generation || sources.has(runId)) return
       if (isActive(run.status)) {
         subscribe(runId)
         return
       }
-      applyHistory(run.conversation_id, await api.messages(run.conversation_id))
-      if (session === generation) finishRun(runId, run.status)
+      const list = await api.messages(run.conversation_id)
+      if (session !== generation || sources.has(runId)) return
+      applyHistory(run.conversation_id, list)
+      finishRun(runId, run.status)
     } catch (error) {
+      if (session !== generation) return
       if (!(error instanceof ApiRequestError)) throw error
       if (error.status === 401) signOut()
-      else if (error.status === 0 || error.status >= 500) void resume(runId, session, attempt + 1)
+      else if (error.status === 0 || error.status >= 500) scheduleResume(runId, session, attempt + 1)
     }
   }
 
@@ -176,11 +202,12 @@ export function createChatController(
   }
 
   async function fetchConversation(id: string) {
+    const session = generation
     try {
       const list = await api.messages(id)
-      if (!store.getState().loaded[id]) applyHistory(id, list)
+      if (session === generation && !store.getState().loaded[id]) applyHistory(id, list)
     } catch (error) {
-      handleError(error, id)
+      if (session === generation) handleError(error, id)
     }
   }
 
@@ -188,16 +215,19 @@ export function createChatController(
     if (store.getState().loaded[id]) return Promise.resolve()
     let pending = loading.get(id)
     if (!pending) {
-      pending = fetchConversation(id).finally(() => loading.delete(id))
+      pending = fetchConversation(id).finally(() => {
+        if (loading.get(id) === pending) loading.delete(id)
+      })
       loading.set(id, pending)
     }
     return pending
   }
 
-  async function loadConversations() {
+  async function loadConversations(current: number) {
     let id: string | undefined
     try {
       const list = await api.conversations()
+      if (current !== generation) return
       store.setConversations(list.items)
       store.setError(NO_CONVERSATION, undefined)
       const { activeConversationId, session } = store.getState()
@@ -205,9 +235,9 @@ export function createChatController(
       id = activeConversationId ?? list.items.find((item) => item.id === saved)?.id ?? list.items[0]?.id
       if (id) store.selectConversation(id)
     } catch (error) {
-      handleError(error, null)
+      if (current === generation) handleError(error, null)
     } finally {
-      if (!store.getState().sessionChecked) store.finishSessionCheck()
+      if (current === generation) store.finishSessionCheck()
     }
     if (id) await loadConversation(id)
   }
@@ -219,9 +249,10 @@ export function createChatController(
     try {
       run = await api.run(runId)
     } catch (error) {
+      if (session !== generation) return
       if (!(error instanceof ApiRequestError)) throw error
       if (error.status === 401) signOut()
-      else if (session === generation) pauseQueue({ reason: 'request_failed', error: error.error })
+      else pauseQueue({ reason: 'request_failed', error: error.error })
       return
     }
     if (session !== generation) return
@@ -244,9 +275,18 @@ export function createChatController(
     finishRun(runId, run.status)
   }
 
-  async function restoreQueue() {
+  async function restoreQueue(current: Session, newLogin = false) {
+    if (newLogin) resetSession()
+    restoring = true
+    loginId = readLocal(LOGIN_KEY)
+    const stored = readQueue(current.user_id)
+    if (stored.items.length && (newLogin || stored.expires_at !== current.expires_at || stored.loginId !== loginId)) {
+      previousQueue = { expires_at: stored.expires_at, loginId: stored.loginId }
+      stored.pause = { reason: 'session_changed' }
+    }
+    store.signIn(current, stored)
     const session = generation
-    await loadConversations()
+    await loadConversations(session)
     if (session !== generation) return
     await restoreTrackedRun(session)
     if (session !== generation) return
@@ -254,26 +294,46 @@ export function createChatController(
     pump()
   }
 
-  async function createRunFor(item: QueuedMessage): Promise<Run | null> {
+  async function submitRun(item: QueuedMessage, queued: boolean, session: number): Promise<Run | null> {
+    const body = { text: item.text, model: item.model, idempotency_key: item.idempotencyKey }
+    for (let attempt = 0; ; attempt++) {
+      if (queued) {
+        const current = await api.me()
+        if (session !== generation) return null
+        const state = store.getState()
+        if (
+          current.user_id !== state.session?.user_id ||
+          current.expires_at !== state.session.expires_at ||
+          current.csrf_token !== state.session.csrf_token ||
+          readLocal(LOGIN_KEY) !== loginId
+        ) {
+          await restoreQueue(current, true)
+          return null
+        }
+        if (state.queue[0] !== item || state.queuePause || hasActiveRun(state)) return null
+      }
+      if (attempt === 0) store.addPendingMessage(item)
+      try {
+        return await api.createRun(item.conversationId, body)
+      } catch (error) {
+        if (session !== generation) return null
+        if (attempt > 0 || !isNetworkError(error)) throw error
+      }
+    }
+  }
+
+  async function createRunFor(item: QueuedMessage, queued = false): Promise<Run | null> {
     const session = generation
     await loadConversation(item.conversationId)
     if (session !== generation) return null
     if (!store.getState().loaded[item.conversationId] || hasActiveRun(store.getState())) return null
-    store.addPendingMessage(item)
-    const body = { text: item.text, model: item.model, idempotency_key: item.idempotencyKey }
-    let run: Run
+    let run: Run | null = null
     try {
-      try {
-        run = await api.createRun(item.conversationId, body)
-      } catch (error) {
-        if (!isNetworkError(error)) throw error
-        run = await api.createRun(item.conversationId, body)
-      }
-    } catch (error) {
-      if (session === generation) store.removePendingMessage(item)
-      throw error
+      run = await submitRun(item, queued, session)
+    } finally {
+      if (!run && session === generation) store.removePendingMessage(item)
     }
-    if (session !== generation) return null
+    if (!run || session !== generation) return run
     const known = store.getState().runs[run.id]?.status
     store.startRun(run, userMessage(run, item.text), pendingMessageId(item))
     if (known && !isActive(known)) {
@@ -284,7 +344,9 @@ export function createChatController(
     }
     api
       .conversations()
-      .then((list) => store.setConversations(list.items))
+      .then((list) => {
+        if (session === generation) store.setConversations(list.items)
+      })
       .catch(() => {})
     return run
   }
@@ -306,7 +368,7 @@ export function createChatController(
     if (!head || restoring || !state.session || state.queuePause || isRunBusy(state)) return
     const session = generation
     store.setSending(true, head.id)
-    void createRunFor(head)
+    void createRunFor(head, true)
       .then((run) => {
         if (session !== generation) return
         if (run) {
@@ -318,9 +380,10 @@ export function createChatController(
         }
       })
       .catch((error: unknown) => {
+        if (session !== generation) return
         if (!(error instanceof ApiRequestError)) throw error
         if (error.status === 401) signOut()
-        else if (session === generation) pauseQueue({ reason: 'request_failed', error: error.error })
+        else pauseQueue({ reason: 'request_failed', error: error.error })
       })
       .finally(() => {
         if (session !== generation) return
@@ -363,7 +426,7 @@ export function createChatController(
     try {
       conversationId = await ensureConversation()
     } catch (error) {
-      handleError(error, activeId)
+      if (session === generation) handleError(error, activeId)
       return { sent: false, conversationId: activeId }
     }
     if (session !== generation || !conversationId) return { sent: false, conversationId: activeId }
@@ -391,35 +454,45 @@ export function createChatController(
 
   return {
     async start() {
+      resetSession()
+      const session = generation
       api
         .models()
         .then((catalog) => store.setModels(catalog.items))
         .catch(() => {})
       store.checkSession()
+      let current: Session
       try {
-        signIn(await api.me())
+        current = await api.me()
       } catch (error) {
+        if (session !== generation) return
         if (!(error instanceof ApiRequestError)) throw error
         if (error.status === 401) signOut()
         else store.finishSessionCheck(error.error)
         return
       }
-      await restoreQueue()
+      if (session === generation) await restoreQueue(current)
     },
 
     async signIn(credentials: SessionRequest) {
-      signIn(await api.createSession(credentials))
-      await restoreQueue()
+      const session = generation
+      const current = await api.createSession(credentials)
+      if (session !== generation) return
+      writeLocal(LOGIN_KEY, crypto.randomUUID())
+      await restoreQueue(current, true)
     },
 
     async signOutUser() {
+      const session = generation
       const activeId = store.getState().activeConversationId
       try {
         await api.logout()
       } catch (error) {
-        handleError(error, activeId)
+        if (session === generation) handleError(error, activeId)
         return
       }
+      if (session !== generation) return
+      writeLocal(LOGIN_KEY, crypto.randomUUID())
       signOut()
     },
 
@@ -430,9 +503,11 @@ export function createChatController(
     },
 
     async createConversation() {
+      const session = generation
       const key = store.getState().activeConversationId ?? NO_CONVERSATION
       try {
         const conversation = await api.createConversation()
+        if (session !== generation) return
         if (createFailure && store.getState().errors[createFailure.key] === createFailure.error) {
           store.setError(createFailure.key, undefined)
         }
@@ -440,6 +515,7 @@ export function createChatController(
         store.addConversation(conversation)
         rememberActive(conversation.id)
       } catch (error) {
+        if (session !== generation) return
         handleError(error, key)
         const stored = store.getState().errors[key]
         if (error instanceof ApiRequestError && stored === error.error) createFailure = { key, error: stored }
@@ -447,15 +523,18 @@ export function createChatController(
     },
 
     async renameConversation(id: string, title: string) {
+      const session = generation
       try {
-        store.upsertConversation(await api.renameConversation(id, title))
+        const conversation = await api.renameConversation(id, title)
+        if (session === generation) store.upsertConversation(conversation)
       } catch (error) {
-        handleError(error, id)
+        if (session === generation) handleError(error, id)
       }
     },
 
     async send(text: string): Promise<SendResult> {
       const state = store.getState()
+      if (!state.session) return { sent: false, conversationId: null }
       if (restoring || isRunBusy(state) || state.queue.length > 0) return enqueue(text)
       let conversationId = state.activeConversationId
       const item = newItem(conversationId ?? NO_CONVERSATION, text)
@@ -469,30 +548,34 @@ export function createChatController(
           } finally {
             if (!conversationId && session === generation) store.removePendingMessage(item)
           }
-          if (!conversationId) return { sent: false, conversationId }
+          if (!conversationId || session !== generation) return { sent: false, conversationId }
         }
         const run = await createRunFor({ ...item, conversationId })
         return { sent: run !== null, conversationId }
       } catch (error) {
+        if (session !== generation) return { sent: false, conversationId }
         if (error instanceof ApiRequestError && error.status !== 401) {
           pauseQueue({ reason: 'request_failed', error: error.error })
         }
         handleError(error, conversationId)
         return { sent: false, conversationId }
       } finally {
-        store.setSending(false)
-        pump()
+        if (session === generation) {
+          store.setSending(false)
+          pump()
+        }
       }
     },
 
     async cancel() {
+      const session = generation
       const state = store.getState()
       const runId = activeRunId(state)
       if (!runId) return
       try {
         await api.cancelRun(runId)
       } catch (error) {
-        handleError(error, state.activeConversationId)
+        if (session === generation) handleError(error, state.activeConversationId)
       }
     },
 
