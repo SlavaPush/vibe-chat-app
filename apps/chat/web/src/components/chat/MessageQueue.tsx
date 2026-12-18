@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { QUEUE_LIMIT, useChatState, type ChatStore, type QueuedMessage, type QueuePause } from '@/store/conversations'
 
@@ -7,6 +7,7 @@ const PAUSE_REASONS: Record<QueuePause['reason'], string> = {
   cancelled: 'ответ остановлен',
   check_unavailable: 'проверка сообщения недоступна',
   request_failed: 'сообщение не отправлено',
+  session_changed: 'сеанс изменился. Проверьте сообщения перед отправкой.',
 }
 
 interface MessageQueueProps {
@@ -26,6 +27,7 @@ function announce(previous: QueuedMessage[], queue: QueuedMessage[]): string {
 }
 
 export function MessageQueue({ store, onRemove, onResume }: MessageQueueProps) {
+  const pauseId = useId()
   const queue = useChatState(store, (state) => state.queue)
   const pause = useChatState(store, (state) => state.queuePause)
   const sendingId = useChatState(store, (state) => state.sendingQueuedId)
@@ -52,10 +54,10 @@ export function MessageQueue({ store, onRemove, onResume }: MessageQueueProps) {
           </h2>
           {pause && (
             <div className="flex flex-wrap items-center gap-2">
-              <p role="status" className="min-w-0 text-destructive">
+              <p id={pauseId} role="status" className="min-w-0 text-destructive">
                 Очередь приостановлена: {pause.reason === 'request_failed' && pause.error ? pause.error.message : PAUSE_REASONS[pause.reason]}
               </p>
-              <Button size="sm" variant="outline" onClick={onResume}>
+              <Button size="sm" variant="outline" aria-describedby={pauseId} onClick={onResume}>
                 Продолжить
               </Button>
             </div>

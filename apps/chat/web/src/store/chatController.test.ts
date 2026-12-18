@@ -5,7 +5,7 @@ import { contractExamples } from '@/mocks/contract-examples'
 import { CONVERSATION_ID, switchedRunEvents, testRun, testState } from '@/test/fixtures'
 import { createChatController } from './chatController'
 import { createChatStore, initialChatState, NO_CONVERSATION, type QueuedMessage } from './conversations'
-import { queueKey, readQueue, writeQueue } from './queueStorage'
+import { emptyQueue, queueKey, readQueue, writeQueue } from './queueStorage'
 
 class FakeEventSource {
   static CLOSED = 2
@@ -30,6 +30,10 @@ class FakeEventSource {
 
 vi.stubGlobal('EventSource', FakeEventSource)
 
+afterEach(() => window.localStorage.clear())
+
+const origin = { expires_at: testState().session!.expires_at, loginId: '' }
+const nextSession = { ...testState().session!, expires_at: '2026-10-31T18:00:00Z' }
 const conversation: Conversation = testState().conversations[0]
 
 function error(status: number, code: ApiError['code']) {
@@ -43,7 +47,6 @@ function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
     me: vi.fn().mockResolvedValue(session),
     createSession: vi.fn().mockResolvedValue(session),
     logout: vi.fn().mockResolvedValue({}),
-    forgetSession: vi.fn(),
     conversations: vi.fn().mockResolvedValue({ items: [conversation] }),
     createConversation: vi.fn().mockResolvedValue(conversation),
     renameConversation: vi.fn(),
@@ -56,8 +59,7 @@ function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
   }
 }
 
-function setup(api: ApiClient) {
-  const store = createChatStore(initialChatState())
+function setup(api: ApiClient, store = createChatStore(initialChatState())) {
   const sources: FakeEventSource[] = []
   const controller = createChatController(store, api, (url) => {
     const source = new FakeEventSource(url)
@@ -75,12 +77,15 @@ describe('createChatController', () => {
       .mockResolvedValueOnce(Response.json({ ...session, csrf_token: crypto.randomUUID() }))
       .mockResolvedValueOnce(Response.json(session, { status: 201 }))
       .mockResolvedValueOnce(Response.json({}))
-    const api = createApiClient(fetchImpl)
-    await api.me()
-    await api.createSession(credentials)
+    const store = createChatStore()
+    const api = createApiClient(() => store.getState().session, fetchImpl)
+    store.signIn(await api.me(), emptyQueue())
+    expect(fetchImpl).toHaveBeenCalledWith('/api/me', expect.objectContaining({ cache: 'no-store' }))
+    store.signIn(await api.createSession(credentials), emptyQueue())
     expect(fetchImpl).toHaveBeenNthCalledWith(2, '/api/session', {
       method: 'POST',
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(credentials),
     })
@@ -93,6 +98,51 @@ describe('createChatController', () => {
     await controller.start()
     expect(store.getState().session).toBeNull()
     expect(store.getState().sessionChecked).toBe(true)
+  })
+
+  it('закрытый поток прежнего пользователя не меняет сообщения и не закрывает новую подписку', async () => {
+    const { run, userMessage } = testRun('run-live')
+    const api = fakeApi({
+      createSession: vi.fn().mockResolvedValue({ ...nextSession, user_id: 'other-user' }),
+      messages: vi.fn().mockResolvedValue({ items: [userMessage], active_run_id: run.id, runs: [run] }),
+    })
+    const { store, controller, sources } = setup(api)
+    await controller.start()
+    await controller.signOutUser()
+    expect(sources[0].closed).toBe(true)
+    await controller.signIn(contractExamples.SessionRequest[0])
+    const before = store.getState()
+    for (const event of switchedRunEvents(run.id)) sources[0].emit(event)
+    expect(store.getState()).toBe(before)
+    expect(sources[1].closed).toBe(false)
+    sources[1].emit(switchedRunEvents(run.id)[2])
+    expect(store.getState().messages[CONVERSATION_ID].at(-1)?.text).toBe('Потоки ')
+  })
+
+  it('поздняя история и ошибка 401 прежнего пользователя не восстанавливают диалог и не завершают новый сеанс', async () => {
+    let resolveHistory: (value: MessageList) => void = () => {}
+    let rejectRename: (reason: unknown) => void = () => {}
+    const other = { ...nextSession, user_id: 'other-user' }
+    const api = fakeApi({
+      createSession: vi.fn().mockResolvedValue(other),
+      conversations: vi.fn().mockResolvedValueOnce({ items: [conversation] }).mockResolvedValue({ items: [] }),
+      messages: vi.fn().mockReturnValue(new Promise<MessageList>((resolve) => (resolveHistory = resolve))),
+      renameConversation: vi.fn().mockReturnValue(new Promise((_, reject) => (rejectRename = reject))),
+    })
+    const { store, controller, sources } = setup(api)
+    const started = controller.start()
+    await vi.waitFor(() => expect(api.messages).toHaveBeenCalled())
+    const rename = controller.renameConversation(CONVERSATION_ID, 'Прежнее название')
+    await controller.signOutUser()
+    await controller.signIn(contractExamples.SessionRequest[0])
+    const { run, userMessage } = testRun('run-late')
+    resolveHistory({ items: [userMessage], active_run_id: run.id, runs: [run] })
+    rejectRename(error(401, 'unauthorized'))
+    await Promise.all([started, rename])
+    expect(store.getState().session).toEqual(other)
+    expect(store.getState().messages).toEqual({})
+    expect(store.getState().conversations).toEqual([])
+    expect(sources).toHaveLength(0)
   })
 
   it('после загрузки подписывается на активное задание и продолжает обновлять его диалог', async () => {
@@ -242,7 +292,8 @@ describe('createChatController', () => {
       }
       return new Response(JSON.stringify({ items: [] }), { status: 200 })
     })
-    const { store, controller, sources } = setup(createApiClient(fetchImpl as typeof fetch))
+    const store = createChatStore()
+    const { controller, sources } = setup(createApiClient(() => store.getState().session, fetchImpl as typeof fetch), store)
     await controller.start()
     await controller.send('Расскажи о потоках')
     expect(bodies).toHaveLength(2)
@@ -464,9 +515,157 @@ function emit(sources: FakeEventSource[], runId: string, kind: Finish) {
 }
 
 describe('очередь сообщений', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-    window.localStorage.clear()
+  afterEach(() => vi.restoreAllMocks())
+
+  it('после отзыва сеанса и нового входа ждёт подтверждения даже при отмене предыдущего задания', async () => {
+    const createRun = runFactory()
+    const me = vi.fn().mockResolvedValueOnce(testState().session).mockResolvedValue(nextSession)
+    const api = fakeApi({
+      me,
+      createRun,
+      createSession: vi.fn().mockResolvedValue(nextSession),
+      cancelRun: vi.fn().mockRejectedValue(error(401, 'unauthorized')),
+      run: vi.fn().mockResolvedValue({ ...testRun('run-1').run, status: 'cancelled' }),
+    })
+    const { controller, store, sources } = setup(api)
+    await controller.start()
+    await controller.send('Первый')
+    store.selectModel('claude-haiku-5-5')
+    await controller.send('Ожидает')
+    const [queued] = store.getState().queue
+    createRun.mockClear()
+    await controller.cancel()
+    expect(store.getState().session).toBeNull()
+    expect(store.getState().selectedModel).toBe('auto')
+    expect(sources[0].closed).toBe(true)
+    await controller.signIn(contractExamples.SessionRequest[0])
+    await flush()
+    expect(store.getState().queuePause?.reason).toBe('session_changed')
+    expect(readQueue(nextSession.user_id).expires_at).toBe(origin.expires_at)
+    expect(createRun).not.toHaveBeenCalled()
+
+    const reload = setup(api)
+    await reload.controller.start()
+    await flush()
+    expect(reload.store.getState().queue).toEqual([queued])
+    expect(reload.store.getState().queuePause?.reason).toBe('session_changed')
+    expect(createRun).not.toHaveBeenCalled()
+    reload.controller.resumeQueue()
+    await flush()
+    expect(createRun).toHaveBeenCalledExactlyOnceWith(CONVERSATION_ID, {
+      text: queued.text, model: queued.model, idempotency_key: queued.idempotencyKey,
+    })
+    expect(readQueue(nextSession.user_id).expires_at).toBe(nextSession.expires_at)
+  })
+
+  it('проверяет сеанс до отправки без события storage и после обновления первой вкладки', async () => {
+    const createRun = runFactory()
+    const me = vi.fn().mockResolvedValueOnce(testState().session).mockResolvedValue(nextSession)
+    const api = fakeApi({ createRun, me })
+    const { controller, store, sources } = setup(api)
+    await controller.start()
+    await controller.send('Первый')
+    await controller.send('В очереди')
+    createRun.mockClear()
+    emit(sources, 'run-1', 'completed')
+    await flush()
+    expect(me).toHaveBeenCalledTimes(2)
+    expect(store.getState().session).toEqual(nextSession)
+    expect(store.getState().queuePause?.reason).toBe('session_changed')
+    expect(createRun).not.toHaveBeenCalled()
+    const reload = setup(api)
+    await reload.controller.start()
+    await flush()
+    expect(reload.store.getState().queue[0].text).toBe('В очереди')
+    expect(reload.store.getState().queuePause?.reason).toBe('session_changed')
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('если другой пользователь вошёл до нажатия «Продолжить», его очередь пуста', async () => {
+    const createRun = runFactory()
+    const other = { ...testState().session!, user_id: 'other-user' }
+    const me = vi.fn().mockResolvedValueOnce(testState().session).mockResolvedValue(other)
+    const api = fakeApi({ createRun, me })
+    const { controller, store } = setup(api)
+    await controller.start()
+    store.enqueue(queueItem('Личное'))
+    store.pauseQueue({ reason: 'cancelled' })
+    controller.resumeQueue()
+    await flush()
+    expect(store.getState().session).toEqual(other)
+    expect(store.getState().queue).toEqual([])
+    expect(store.getState().queuePause).toBeNull()
+    expect(readQueue('test-user').items[0].text).toBe('Личное')
+    const reload = setup(api)
+    await reload.controller.start()
+    await flush()
+    expect(reload.store.getState().queue).toEqual([])
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('не повторяет запрос после сетевой ошибки, если за это время изменился сеанс', async () => {
+    const me = vi.fn()
+      .mockResolvedValueOnce(testState().session)
+      .mockResolvedValueOnce(testState().session)
+      .mockResolvedValue(nextSession)
+    const createRun = runFactory().mockRejectedValueOnce(error(0, 'service_unavailable'))
+    writeQueue('test-user', { ...origin, items: [queueItem('Повтор')], trackedRunId: null, pause: null })
+    const { controller, store } = setup(fakeApi({ me, createRun }))
+    await controller.start()
+    await flush()
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(store.getState().queuePause?.reason).toBe('session_changed')
+    expect(store.getState().queue[0].text).toBe('Повтор')
+    expect(store.getState().messages[CONVERSATION_ID]).toEqual([])
+  })
+
+  it('при недоступном /api/me оставляет очередь на паузе без запроса на создание задания', async () => {
+    const me = vi.fn()
+      .mockResolvedValueOnce(testState().session)
+      .mockRejectedValueOnce(error(0, 'service_unavailable'))
+      .mockResolvedValue(testState().session)
+    const api = fakeApi({ me, createRun: runFactory() })
+    writeQueue('test-user', { ...origin, items: [queueItem('В очереди')], pause: null, trackedRunId: null })
+    const { controller, store } = setup(api)
+    await controller.start()
+    await flush()
+    expect(api.createRun).not.toHaveBeenCalled()
+    expect(store.getState().queuePause?.reason).toBe('request_failed')
+    expect(store.getState().messages[CONVERSATION_ID]).toEqual([])
+    controller.resumeQueue()
+    await flush()
+    expect(api.createRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('восстанавливает очередь без признака сеанса только на паузе', async () => {
+    window.sessionStorage.setItem(queueKey('test-user'), JSON.stringify({ items: [queueItem('Прежняя очередь')] }))
+    const api = fakeApi()
+    const { store, controller } = setup(api)
+    await controller.start()
+    await flush()
+    expect(store.getState().queuePause?.reason).toBe('session_changed')
+    expect(store.getState().queue[0].text).toBe('Прежняя очередь')
+    expect(api.createRun).not.toHaveBeenCalled()
+  })
+
+  it('после обновления в том же сеансе отправляет сохранённое сообщение без подтверждения', async () => {
+    const createRun = runFactory()
+    const api = fakeApi({ createRun, run: vi.fn().mockResolvedValue({ ...testRun('run-1').run, status: 'completed' }) })
+    const first = setup(api)
+    await first.controller.start()
+    await first.controller.send('Первый')
+    await first.controller.send('Следующий')
+    const saved = readQueue('test-user')
+    expect(saved.expires_at).toBe(origin.expires_at)
+    expect(saved.items).toHaveLength(1)
+    createRun.mockClear()
+    const reload = setup(api)
+    await reload.controller.start()
+    await flush()
+    expect(createRun).toHaveBeenCalledExactlyOnceWith(CONVERSATION_ID, {
+      text: 'Следующий', model: 'auto', idempotency_key: saved.items[0].idempotencyKey,
+    })
+    expect(reload.store.getState().queue).toEqual([])
   })
 
   it('ставит сообщения во время ответа в очередь и отправляет их по порядку после завершения', async () => {
@@ -656,7 +855,7 @@ describe('очередь сообщений', () => {
 
     emit(sources, 'run-1', 'completed')
     await flush()
-    expect(readQueue('test-user')).toEqual({ items: [], pause: null, trackedRunId: 'run-2' })
+    expect(readQueue('test-user')).toEqual({ ...origin, items: [], pause: null, trackedRunId: 'run-2' })
     emit(sources, 'run-2', 'completed')
     expect(window.sessionStorage.getItem(queueKey('test-user'))).toBeNull()
     expect(store.getState().queue).toEqual([])
@@ -665,7 +864,7 @@ describe('очередь сообщений', () => {
   it.each(['failed', 'cancelled', 'check_unavailable', 'request_failed'] as const)(
     'после перезагрузки на паузе %s не отправляет до «Продолжить»',
     async (reason) => {
-      writeQueue('test-user', { items: [queueItem('Сохранённый')], pause: { reason }, trackedRunId: null })
+      writeQueue('test-user', { ...origin, items: [queueItem('Сохранённый')], pause: { reason }, trackedRunId: null })
       const createRun = runFactory()
       const { store, controller } = setup(fakeApi({ createRun }))
       await controller.start()
@@ -687,7 +886,7 @@ describe('очередь сообщений', () => {
   it('после перезагрузки ждёт отслеживаемое задание в другом диалоге и только потом отправляет очередь', async () => {
     const other: Conversation = { ...conversation, id: 'other-conversation', title: 'Другой' }
     window.localStorage.setItem('vibe-chat:active:test-user', other.id)
-    writeQueue('test-user', { items: [queueItem('Во втором', other.id)], pause: null, trackedRunId: 'run-a' })
+    writeQueue('test-user', { ...origin, items: [queueItem('Во втором', other.id)], pause: null, trackedRunId: 'run-a' })
     const { run, userMessage } = testRun('run-a')
     const createRun = runFactory()
     const api = fakeApi({
@@ -718,7 +917,7 @@ describe('очередь сообщений', () => {
   })
 
   it('после перезагрузки с завершённым отслеживаемым заданием применяет правило паузы', async () => {
-    writeQueue('test-user', { items: [queueItem('Следующий')], pause: null, trackedRunId: 'run-done' })
+    writeQueue('test-user', { ...origin, items: [queueItem('Следующий')], pause: null, trackedRunId: 'run-done' })
     const createRun = runFactory()
     const runRequest = vi.fn().mockResolvedValue({ ...testRun('run-done').run, status: 'cancelled' })
     const { store, controller } = setup(fakeApi({ createRun, run: runRequest }))
@@ -730,7 +929,7 @@ describe('очередь сообщений', () => {
   })
 
   it('если отслеживаемое задание не удалось проверить при восстановлении, «Продолжить» проверяет его снова', async () => {
-    writeQueue('test-user', { items: [queueItem('Следующий')], pause: null, trackedRunId: 'run-a' })
+    writeQueue('test-user', { ...origin, items: [queueItem('Следующий')], pause: null, trackedRunId: 'run-a' })
     const createRun = runFactory()
     const runRequest = vi
       .fn()
@@ -824,6 +1023,7 @@ describe('очередь сообщений', () => {
     'повтор с тем же ключом вернул уже завершённое задание (%s): очередь не блокируется',
     async (status, pause) => {
       writeQueue('test-user', {
+        ...origin,
         items: [queueItem('Принятый'), queueItem('Следующий')],
         pause: null,
         trackedRunId: null,
