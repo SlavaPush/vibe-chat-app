@@ -46,14 +46,15 @@ def database_url() -> str:
         if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
             conn.execute(pg_sql.SQL("CREATE DATABASE {}").format(pg_sql.Identifier(name)))
     with psycopg.connect(TEST_DATABASE_URL) as conn:
-        for role in ("registry_owner", "registry_admin", "chat_demo_a", "office", "qa_api", "qa_runner"):
+        for role in ("registry_owner", "registry_admin", "office", "qa_api", "chat_stage", "chat_demo_a", "qa_runner"):
             if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
                 conn.execute(pg_sql.SQL("CREATE ROLE {}").format(pg_sql.Identifier(role)))
-        if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'chat_stage'").fetchone():
-            conn.execute(
-                pg_sql.SQL("CREATE ROLE chat_stage LOGIN PASSWORD {}").format(pg_sql.Literal(params.get("password")))
-            )
+            if role in ("chat_stage", "chat_demo_a", "qa_runner"):
+                conn.execute(pg_sql.SQL("ALTER ROLE {} LOGIN PASSWORD {}").format(
+                    pg_sql.Identifier(role), pg_sql.Literal(params.get("password"))
+                ))
         conn.execute("CREATE SCHEMA IF NOT EXISTS chat_stage AUTHORIZATION chat_stage")
+        conn.execute("CREATE SCHEMA IF NOT EXISTS chat_demo_a AUTHORIZATION chat_demo_a")
         conn.execute("CREATE SCHEMA IF NOT EXISTS access AUTHORIZATION registry_owner")
         conn.execute("CREATE SCHEMA IF NOT EXISTS environments AUTHORIZATION registry_owner")
         conn.execute("SET LOCAL ROLE registry_owner")
@@ -68,7 +69,8 @@ def database_url() -> str:
                 conn.execute("INSERT INTO access.migrations (name) VALUES (%s)", (path.stem,))
         conn.execute("""
             INSERT INTO access.applications (role_name, app, environment)
-            VALUES ('chat_stage', 'chat', 'stage') ON CONFLICT DO NOTHING
+            VALUES ('chat_stage', 'chat', 'stage'), ('chat_demo_a', 'chat', 'demo-a'), ('qa_runner', 'qa_runner', NULL)
+            ON CONFLICT DO NOTHING
         """)
     url = make_conninfo(TEST_DATABASE_URL, user="chat_stage", options="-c search_path=chat_stage")
     with psycopg.connect(url) as conn:
@@ -105,6 +107,16 @@ def sql(database_url: str, query: str, params=()):
 
 def registry(query, params=()):
     return sql(TEST_DATABASE_URL, query, params)
+
+
+def runner(query, params=()):
+    return sql(make_conninfo(TEST_DATABASE_URL, user="qa_runner"), query, params)
+
+
+def create_test_account(allowed=0, environment="stage"):
+    return runner(
+        "SELECT * FROM access.create_test_user(%s, %s, %s)", (environment, allowed, EXAMPLES["verify"][0]["hash"])
+    )[0]
 
 
 def change_access(state, increment=1):

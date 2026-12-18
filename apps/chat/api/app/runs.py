@@ -72,6 +72,8 @@ async def create_run(
     if previous is not None:
         response.status_code = 200
         return previous
+    if user.messages_allowed is not None and body.model == "image":
+        raise AppError("quota_exceeded")
     try:
         async with pool.connection() as conn:
             run_id = str(uuid.uuid4())
@@ -98,6 +100,7 @@ async def create_run(
                     source_hash=user.source_hash,
                     purpose="run",
                     runs=1,
+                    messages_allowed=user.messages_allowed,
                 )
             except budget.QuotaExceeded:
                 raise AppError("quota_exceeded") from None
@@ -120,6 +123,8 @@ async def create_run(
             )
     except pg_errors.UniqueViolation as error:
         if error.diag.constraint_name == "runs_one_active":
+            if user.messages_allowed is not None:
+                raise AppError("quota_exceeded") from None
             raise AppError("rate_limited", "Дождитесь завершения текущего ответа.") from None
         if error.diag.constraint_name != "runs_idempotency":
             raise

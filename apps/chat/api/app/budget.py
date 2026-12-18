@@ -1,5 +1,6 @@
 import json
 import uuid
+from dataclasses import replace
 
 from app.config import Limits, Settings
 from app.db import fetch_one
@@ -44,13 +45,17 @@ async def reserve(
     source_hash: str,
     purpose: str,
     runs: int = 0,
+    messages_allowed: int | None = None,
     images: int = 0,
     tokens: int = 0,
     attempt_id: str | None = None,
 ) -> None:
     await conn.execute("SELECT name FROM quota_locks WHERE name = 'service' FOR UPDATE")
+    user_limits = settings.user_limits
+    if messages_allowed is not None:
+        user_limits = replace(user_limits, runs=min(user_limits.runs, messages_allowed))
     subjects = (
-        ("user_id = %s", (user_id,), settings.user_limits),
+        ("user_id = %s", (user_id,), user_limits),
         ("source_hash = %s", (source_hash,), settings.source_limits),
         ("true", (), settings.service_limits),
     )

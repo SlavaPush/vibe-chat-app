@@ -2,7 +2,8 @@ import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from conftest import FakeProviders, client_for, login, make_app, sql, status_error
+import pytest
+from conftest import FakeProviders, client_for, create_test_account, login, make_app, sql, status_error
 
 from app import budget
 from app.config import Limits
@@ -37,10 +38,96 @@ def test_run_quota_is_checked_at_creation(db):
     with client_for(make_app(db, user_limits=Limits(1, 5, 10_000_000))) as client:
         user = login(client)
         user.ask("Привет")
-        response = user.send(user.conversation(), "Ещё")
-        assert response.status_code == 429
-        assert response.json()["code"] == "quota_exceeded"
-        assert response.json()["retryable"] is False
+        assert_quota(user.send(user.conversation(), "Ещё"))
+
+
+def assert_quota(response):
+    assert response.status_code == 429
+    assert response.json()["code"] == "quota_exceeded"
+    assert response.json()["retryable"] is False
+
+
+def test_no_messages_allowed(db):
+    providers = FakeProviders()
+    _, username, _ = create_test_account()
+    with client_for(make_app(db, providers)) as client:
+        user = login(client, username)
+        conversation = user.conversation()
+        assert_quota(user.send(conversation, "Привет"))
+        assert_quota(user.send(conversation, "Кот", model="image"))
+    assert providers.calls == []
+    for table in ("runs", "messages", "budget_reservations"):
+        assert sql(db, f"SELECT count(*) FROM {table}") == [(0,)]
+
+
+def test_test_account_quota_and_idempotency_across_logins(db):
+    providers = FakeProviders()
+    _, username, _ = create_test_account(1)
+    with client_for(make_app(db, providers)) as client:
+        user = login(client, username)
+        conversation = user.conversation()
+        assert_quota(user.send(conversation, "Кот", model="image"))
+        assert providers.calls == []
+        assert sql(db, "SELECT count(*) FROM runs") == [(0,)]
+        assert sql(db, "SELECT count(*) FROM budget_reservations") == [(0,)]
+        key = str(uuid.uuid4())
+        text = "Как нарисовать кота карандашом?"
+        first = user.send(conversation, text, key=key)
+        assert first.status_code == 202
+        assert user.wait(first.json()["id"])["status"] == "completed"
+        calls = providers.calls.copy()
+        second = login(client, username)
+        assert second.id == user.id
+        replay = second.send(conversation, text, key=key)
+        assert replay.status_code == 200
+        assert replay.json()["id"] == first.json()["id"]
+        assert second.send(conversation, "Другое", key=key).status_code == 409
+        assert_quota(second.send(second.conversation(), "Ещё одно сообщение"))
+        assert_quota(second.send(conversation, "Кот", model="image"))
+        assert providers.calls == calls
+        assert providers.count("text") == 1
+        assert providers.count("image") == 0
+
+
+@pytest.mark.parametrize("image", [False, True])
+def test_parallel_test_sessions_accept_one_text_only(db, image):
+    providers = FakeProviders()
+    _, username, _ = create_test_account(1)
+    with client_for(make_app(db, providers)) as client, ThreadPoolExecutor(2) as pool:
+        users = [login(client, username) for _ in range(2)]
+        conversations = [user.conversation() for user in users]
+        requests = [
+            pool.submit(users[0].send, conversations[0], "Привет"),
+            pool.submit(users[1].send, conversations[1], "Кот", "image" if image else "auto"),
+        ]
+        accepted, denied = sorted((future.result() for future in requests), key=lambda r: r.status_code)
+        assert accepted.status_code == 202
+        assert_quota(denied)
+        assert users[0].wait(accepted.json()["id"])["status"] == "completed"
+    assert sql(db, "SELECT count(*) FROM runs") == [(1,)]
+    assert sql(db, "SELECT sum(runs) FROM budget_reservations") == [(1,)]
+    assert providers.count("moderation") == providers.count("classifier") == providers.count("text") == 1
+    assert providers.count("image") == 0
+
+
+@pytest.mark.parametrize("model", ["auto", "gpt-5-mini"])
+def test_classifier_image_consumes_test_message_without_generation(db, model):
+    providers = FakeProviders()
+    _, username, _ = create_test_account(1)
+    with client_for(make_app(db, providers)) as client:
+        user = login(client, username)
+        run = user.ask("Нарисуй кота", model=model)
+        assert run["intent"] == "image"
+        assert run["status"] == "failed"
+        assert run["error"]["code"] == "quota_exceeded"
+        events = user.events(run["id"])
+        assert [event["type"] for event in events] == ["accepted", "checks_passed", "failed"]
+        assert events[-1]["payload"]["error"] == run["error"]
+        assert_quota(user.send(user.conversation(), "Ещё"))
+    assert providers.count("moderation") == providers.count("classifier") == 1
+    assert providers.count("image") == providers.count("text") == 0
+    assert sql(db, "SELECT sum(runs), sum(images) FROM budget_reservations") == [(1, 0)]
+    assert sql(db, "SELECT count(*) FROM assets") == [(0,)]
 
 
 def test_source_limit_survives_new_session_and_restart(db):
