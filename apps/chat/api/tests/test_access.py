@@ -5,7 +5,6 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from datetime import datetime
 
 import psycopg
@@ -16,38 +15,20 @@ from conftest import (
     EXAMPLES,
     SCHEMA,
     TEST_DATABASE_URL,
+    change_access,
     client_for,
     login,
     make_app,
+    registry,
     seed_run,
     seeded_user,
     sql,
+    unavailable,
 )
 
 from app import auth, events, passwords
 from app.errors import AppError
 from app.login_limiter import SessionRateLimiter
-
-
-def registry(query, params=()):
-    return sql(TEST_DATABASE_URL, query, params)
-
-
-def change_access(state, increment=1):
-    registry(
-        """UPDATE access.accounts SET state = %s, access_version = access_version + %s,
-           suspension_seq = suspension_seq + %s WHERE login = %s""",
-        (state, increment, increment, CREDENTIALS["login"]),
-    )
-
-
-@contextmanager
-def unavailable(function):
-    registry(f"REVOKE EXECUTE ON FUNCTION access.{function} FROM chat_stage")
-    try:
-        yield
-    finally:
-        registry(f"GRANT EXECUTE ON FUNCTION access.{function} TO chat_stage")
 
 
 def assert_unavailable(response):

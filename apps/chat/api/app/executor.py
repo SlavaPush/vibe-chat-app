@@ -5,12 +5,14 @@ import uuid
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from app import budget, policy, retry
+from app.auth import ACCESS_TIMEOUT, STATUS_TTL, access_operation, require_paid_operations
 from app.conversations import MESSAGE_SELECT, load_message, message_out
 from app.db import fetch_all, fetch_one
-from app.errors import api_error
+from app.errors import AppError, api_error
 from app.providers import Classification, Usage
 from app.routing import CLASSIFIER_MODELS, CLASSIFIER_OUTPUT_TOKENS, FALLBACK_REASON, Route, Target, route, switch_text
 from app.schemas import (
@@ -35,6 +37,15 @@ TEXT_SECONDS = 120.0
 IMAGE_SECONDS = 180.0
 SAVE_SECONDS = 0.3
 SAVE_CHARS = 400
+
+RUNS_WITH_ACCESS = """
+SELECT r.*, CASE WHEN u.account_id IS NOT NULL THEN (
+    SELECT s.state = 'active' AND s.suspension_seq = r.suspension_seq
+    FROM access.account_status(u.account_id) s
+) END AS access_ok
+FROM runs r JOIN users u ON u.id = r.user_id
+"""
+ACCESS_CANCELLED = "Запрос отменён из-за изменения доступа к учётной записи."
 
 
 class Stop(Exception):
@@ -65,7 +76,8 @@ class CheckFailed(Exception):
 class RunContext:
     run_id: str
     lease: str
-    user_cancelled: bool = False
+    cancel_requested: bool = False
+    cancel_message: str | None = None
     lease_lost: bool = False
 
 
@@ -116,8 +128,8 @@ async def finish(conn, run: dict, status: str, error=None) -> None:
     await conn.execute("UPDATE conversations SET updated_at = now() WHERE id = %s", (run["conversation_id"],))
 
 
-async def finish_failed(conn, run: dict, code: str) -> None:
-    error = api_error(code)
+async def finish_failed(conn, run: dict, code: str, message: str | None = None) -> None:
+    error = api_error(code, message)
     await add_event(conn, str(run["id"]), "failed", FailedPayload(error=error))
     await finish(conn, run, "cancelled" if code == "run_cancelled" else "failed", error)
 
@@ -144,6 +156,11 @@ async def close_open_attempts(conn, run_id) -> list[dict]:
             (row["id"],),
         )
     return rows
+
+
+async def finish_cancelled(conn, run: dict, message: str | None = None) -> None:
+    await close_open_attempts(conn, run["id"])
+    await finish_failed(conn, run, "run_cancelled", message)
 
 
 async def recover(conn, run: dict) -> bool:
@@ -250,11 +267,14 @@ class Executor:
         self.semaphores = {"anthropic": asyncio.Semaphore(2), "openai": asyncio.Semaphore(2)}
         self.wake_event = asyncio.Event()
         self.loop_task: asyncio.Task | None = None
+        self.access_task: asyncio.Task | None = None
         self.running = False
 
     async def start(self) -> None:
-        await self.recover_expired()
+        with suppress(AppError):
+            await self.recover_expired()
         self.running = True
+        self.access_task = asyncio.create_task(self._watch_access())
         self.loop_task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
@@ -270,16 +290,55 @@ class Executor:
                 task.cancel()
             if pending:
                 await asyncio.wait(pending, timeout=self.cancel_seconds)
+        if self.access_task is not None:
+            self.access_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.access_task
 
     def wake(self) -> None:
         self.wake_event.set()
 
-    def cancel_local(self, run_id: str) -> None:
+    def cancel_local(self, run_id: str, message: str | None = None) -> None:
         entry = self.tasks.get(run_id)
         if entry is not None:
             task, ctx = entry
-            ctx.user_cancelled = True
-            task.cancel()
+            if not ctx.cancel_requested:
+                ctx.cancel_requested = True
+                ctx.cancel_message = message
+                task.cancel()
+
+    @access_operation
+    async def _blocked_runs(self) -> list[str]:
+        async with self.pool.connection() as conn:
+            rows = await fetch_all(
+                conn,
+                RUNS_WITH_ACCESS + " WHERE r.status IN ('queued', 'running') OR r.id = ANY(%s::uuid[])",
+                (list(self.tasks),),
+            )
+        return [str(row["id"]) for row in rows if not row["access_ok"]]
+
+    @access_operation
+    async def _cancel_blocked(self, run_id: str) -> None:
+        self.cancel_local(run_id, ACCESS_CANCELLED)
+        async with self.pool.connection() as conn:
+            run = await fetch_one(
+                conn,
+                "SELECT * FROM runs WHERE id = %s AND status IN ('queued', 'running') FOR UPDATE",
+                (run_id,),
+            )
+            if run:
+                await finish_cancelled(conn, run, ACCESS_CANCELLED)
+        self.bus.notify(run_id)
+
+    async def _watch_access(self) -> None:
+        while True:
+            deadline = time.monotonic() + STATUS_TTL
+            try:
+                blocked = await self._blocked_runs()
+                await asyncio.gather(*(self._cancel_blocked(run_id) for run_id in blocked))
+            except Exception as error:
+                log.error("run access check failed: %s", type(error).__name__)
+            await asyncio.sleep(deadline - time.monotonic())
 
     async def _loop(self) -> None:
         while self.running:
@@ -296,33 +355,46 @@ class Executor:
             with suppress(TimeoutError):
                 await asyncio.wait_for(self.wake_event.wait(), self.poll_seconds)
 
+    @access_operation
     async def claim(self) -> RunContext | None:
         lease = str(uuid.uuid4())
         async with self.pool.connection() as conn:
             row = await fetch_one(
                 conn,
-                """
-                UPDATE runs SET status = 'running', lease_token = %s,
-                    lease_until = now() + make_interval(secs => %s), updated_at = now()
-                WHERE id = (
-                    SELECT id FROM runs WHERE status = 'queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
-                )
-                RETURNING id
-                """,
-                (lease, self.lease_seconds),
+                RUNS_WITH_ACCESS + " WHERE r.status = 'queued' ORDER BY r.created_at FOR UPDATE OF r SKIP LOCKED LIMIT 1",
             )
-        return RunContext(str(row["id"]), lease) if row else None
+            if row is None:
+                return None
+            if not row["access_ok"]:
+                await finish_cancelled(conn, row, ACCESS_CANCELLED)
+            else:
+                await conn.execute(
+                    """
+                    UPDATE runs SET status = 'running', lease_token = %s,
+                        lease_until = now() + make_interval(secs => %s), updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (lease, self.lease_seconds, row["id"]),
+                )
+                return RunContext(str(row["id"]), lease)
+        self.bus.notify(str(row["id"]))
+        self.wake()
+        return None
 
+    @access_operation
     async def recover_expired(self) -> None:
         recovered: list[str] = []
         requeued = False
         async with self.pool.connection() as conn:
             rows = await fetch_all(
                 conn,
-                "SELECT * FROM runs WHERE status = 'running' AND lease_until < now() FOR UPDATE SKIP LOCKED",
+                RUNS_WITH_ACCESS + " WHERE r.status = 'running' AND r.lease_until < now() FOR UPDATE OF r SKIP LOCKED",
             )
             for row in rows:
-                requeued = await recover(conn, row) or requeued
+                if row["access_ok"]:
+                    requeued = await recover(conn, row) or requeued
+                else:
+                    await finish_cancelled(conn, row, ACCESS_CANCELLED)
                 recovered.append(str(row["id"]))
         for run_id in recovered:
             self.bus.notify(run_id)
@@ -368,7 +440,7 @@ class Executor:
                 log.error("lease heartbeat error: %s", type(error).__name__)
                 continue
             if cancel:
-                ctx.user_cancelled = True
+                ctx.cancel_requested = True
                 task.cancel()
                 return
 
@@ -382,7 +454,9 @@ class Executor:
             await self._settle_owned(ctx, cancelled=True)
         except asyncio.CancelledError:
             if not ctx.lease_lost:
-                await self._settle_owned(ctx, cancelled=ctx.user_cancelled)
+                await self._settle_owned(ctx, cancelled=ctx.cancel_requested)
+        except AppError as error:
+            await self._finish_owned(ctx, lambda conn, run: finish_failed(conn, run, error.code, error.message))
         except budget.QuotaExceeded:
             await self._finish_owned(ctx, lambda conn, run: finish_failed(conn, run, "quota_exceeded"))
         except Exception as error:
@@ -399,8 +473,7 @@ class Executor:
     async def _settle_owned(self, ctx: RunContext, cancelled: bool) -> None:
         async def settle(conn, run) -> None:
             if cancelled:
-                await close_open_attempts(conn, run["id"])
-                await finish_failed(conn, run, "run_cancelled")
+                await finish_cancelled(conn, run, ctx.cancel_message)
             elif await recover(conn, run):
                 self.wake()
 
@@ -693,15 +766,24 @@ class Executor:
         deadline = loop.time() + seconds
         invalid_left = 1 if invalid_retry else 0
         for index, target in enumerate(targets):
-            if index > 0 and on_fallback is not None:
-                async with self.guarded(ctx) as (conn, run):
-                    await on_fallback(conn, run, target)
+            switch = on_fallback if index > 0 else None
             retries = 0
             while True:
                 if loop.time() >= deadline:
                     raise Exhausted()
                 reserve = tokens(target) if callable(tokens) else tokens
-                attempt_id, outcome = await self._attempt(ctx, purpose, target, reserve, images, index > 0, invoke, deadline)
+                started = loop.time()
+                try:
+                    attempt_id, outcome = await self._attempt(
+                        ctx, purpose, target, reserve, images, index > 0, invoke, deadline, switch
+                    )
+                except AppError as error:
+                    if error.code != "access_unavailable":
+                        raise
+                    await asyncio.sleep(self.poll_seconds)
+                    deadline += loop.time() - started
+                    continue
+                switch = None
                 if isinstance(outcome, BaseException):
                     kind = retry.classify(outcome)
                     if kind == retry.UNKNOWN:
@@ -732,14 +814,38 @@ class Executor:
                 return value
         raise Exhausted()
 
-    async def _attempt(self, ctx, purpose, target, tokens, images, fallback, invoke, deadline):
+    @asynccontextmanager
+    async def _attempt_transaction(self, ctx: RunContext, deadline: float):
+        checked = False
+        try:
+            async with asyncio.timeout(ACCESS_TIMEOUT) as timeout, self.guarded(ctx) as (conn, run):
+                yield conn, run
+                try:
+                    status = await fetch_one(conn, RUNS_WITH_ACCESS + " WHERE r.id = %s", (ctx.run_id,))
+                    if not status["access_ok"]:
+                        raise AppError("run_cancelled", ACCESS_CANCELLED)
+                    await require_paid_operations(conn)
+                except psycopg.Error:
+                    raise AppError("access_unavailable") from None
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise Exhausted()
+                timeout.reschedule(None)
+                checked = True
+        except (OSError, psycopg.OperationalError):
+            if checked:
+                raise
+            raise AppError("access_unavailable") from None
+
+    async def _attempt(self, ctx, purpose, target, tokens, images, fallback, invoke, deadline, switch=None):
         loop = asyncio.get_running_loop()
         semaphore = self.semaphores[target.provider] if purpose != "moderation" else nullcontext()
         async with semaphore:
             if loop.time() >= deadline:
                 raise Exhausted()
             attempt_id = str(uuid.uuid4())
-            async with self.guarded(ctx) as (conn, run):
+            async with self._attempt_transaction(ctx, deadline) as (conn, run):
+                if switch is not None:
+                    await switch(conn, run, target)
                 await conn.execute(
                     """
                     INSERT INTO attempts (id, run_id, purpose, provider, model, effort, status, fallback_reason)

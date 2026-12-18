@@ -5,6 +5,7 @@ import os
 import secrets
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import anthropic
@@ -80,6 +81,7 @@ def db(database_url, monkeypatch) -> str:
     monkeypatch.setattr(retry, "BASE_DELAY", 0.0)
     sql(database_url, f"TRUNCATE {TABLES} CASCADE")
     sql(TEST_DATABASE_URL, "TRUNCATE access.events, access.accounts")
+    registry("UPDATE access.settings SET paid_allowed = true")
     add_account(CREDENTIALS["login"])
     return database_url
 
@@ -99,6 +101,27 @@ def sql(database_url: str, query: str, params=()):
     with psycopg.connect(database_url, autocommit=True) as conn:
         cursor = conn.execute(query, params)
         return cursor.fetchall() if cursor.description else None
+
+
+def registry(query, params=()):
+    return sql(TEST_DATABASE_URL, query, params)
+
+
+def change_access(state, increment=1):
+    registry(
+        """UPDATE access.accounts SET state = %s, access_version = access_version + %s,
+           suspension_seq = suspension_seq + %s WHERE login = %s""",
+        (state, increment, increment, CREDENTIALS["login"]),
+    )
+
+
+@contextmanager
+def unavailable(function):
+    registry(f"REVOKE EXECUTE ON FUNCTION access.{function} FROM chat_stage")
+    try:
+        yield
+    finally:
+        registry(f"GRANT EXECUTE ON FUNCTION access.{function} TO chat_stage")
 
 
 def request_for(url: str = "https://api.test/v1") -> httpx2.Request:
@@ -359,9 +382,9 @@ def seed_run(
             """
             INSERT INTO runs (id, user_id, conversation_id, source_hash, idempotency_key, request_hash, status,
                               requested_model, user_message_id, intent, complexity, risk, effective_model, effort,
-                              assistant_message_id, lease_token, lease_until)
+                              assistant_message_id, lease_token, lease_until, suspension_seq)
             VALUES (%s, %s, %s, 'seed', %s, 'seed', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    CASE WHEN %s::text = 'running' THEN now() - interval '1 minute' END)
+                    CASE WHEN %s::text = 'running' THEN now() - interval '1 minute' END, 0)
             """,
             (
                 ids["run"],
