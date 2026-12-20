@@ -14,7 +14,7 @@ import {
   type StoredQueue,
 } from './conversations'
 import { activeConversationKey, readLocal, writeLocal } from './drafts'
-import { LOGIN_KEY, readQueue, writeQueue } from './queueStorage'
+import { LOGIN_KEY, readModel, readQueue, writeModel, writeQueue } from './queueStorage'
 
 const EVENT_TYPES: RunEventType[] = [
   'accepted',
@@ -68,12 +68,20 @@ export function createChatController(
   let creating: Promise<string | null> | null = null
   let createFailure: { key: string; error: ApiError } | null = null
   let persisted: Pick<ChatState, 'queue' | 'queuePause' | 'trackedRunId'> | null = null
+  let persistedModel = ''
+  let catalogRequest = 0
 
   store.subscribe(() => {
-    const { session, queue, queuePause, trackedRunId } = store.getState()
+    const { session, queue, queuePause, trackedRunId, selectedModel, pendingModel } = store.getState()
     if (!session) {
       persisted = null
+      persistedModel = ''
       return
+    }
+    const model = pendingModel || selectedModel
+    if (model !== persistedModel) {
+      persistedModel = model
+      writeModel(session.user_id, model, { expires_at: session.expires_at, loginId })
     }
     if (
       persisted &&
@@ -109,6 +117,7 @@ export function createChatController(
     creating = null
     createFailure = null
     persisted = null
+    persistedModel = ''
     previousQueue = null
     for (const runId of [...sources.keys()]) close(runId)
     for (const timer of retries) window.clearTimeout(timer)
@@ -284,7 +293,7 @@ export function createChatController(
       previousQueue = { expires_at: stored.expires_at, loginId: stored.loginId }
       stored.pause = { reason: 'session_changed' }
     }
-    store.signIn(current, stored)
+    store.signIn(current, stored, newLogin ? '' : readModel(current.user_id, { expires_at: current.expires_at, loginId }))
     const session = generation
     await loadConversations(session)
     if (session !== generation) return
@@ -456,9 +465,12 @@ export function createChatController(
     async start() {
       resetSession()
       const session = generation
+      const request = ++catalogRequest
       api
         .models()
-        .then((catalog) => store.setModels(catalog.items))
+        .then((catalog) => {
+          if (request === catalogRequest) store.setModels(catalog.items)
+        })
         .catch(() => {})
       store.checkSession()
       let current: Session

@@ -5,11 +5,13 @@ import type {
   Message,
   MessageList,
   ModelChoice,
+  ModelId,
   ModelProfile,
   Run,
   RunEvent,
   RunStatus,
   Session,
+  TextModelId,
 } from '@/api/types'
 
 export interface RunState {
@@ -61,7 +63,9 @@ export interface ChatState {
   runs: Record<string, RunState>
   errors: Record<string, ApiError | undefined>
   models: ModelProfile[]
+  modelsLoaded: boolean
   selectedModel: ModelChoice
+  pendingModel: string
   updateAvailable: boolean
 }
 
@@ -91,9 +95,34 @@ export function initialChatState(): ChatState {
     runs: {},
     errors: {},
     models: [],
+    modelsLoaded: false,
     selectedModel: 'auto',
+    pendingModel: '',
     updateAvailable: false,
   }
+}
+
+const isTextModel = (id: ModelId): id is TextModelId => id !== 'gpt-image-2.5-flare'
+
+export function textModelOptions(models: ModelProfile[]): { value: TextModelId; label: string }[] {
+  return models.flatMap((model) =>
+    model.kind === 'text' && model.selectable && isTextModel(model.id) ? [{ value: model.id, label: model.label }] : [],
+  )
+}
+
+export function modelChoices(models: ModelProfile[]): ModelChoice[] {
+  return ['auto', 'image', ...textModelOptions(models).map((model) => model.value)]
+}
+
+function restoreModel(
+  models: ModelProfile[],
+  loaded: boolean,
+  model: string,
+): Pick<ChatState, 'selectedModel' | 'pendingModel'> {
+  const choice = modelChoices(models).find((item) => item === model)
+  return choice || loaded
+    ? { selectedModel: choice ?? 'auto', pendingModel: '' }
+    : { selectedModel: 'auto', pendingModel: model }
 }
 
 function upsertMessage(messages: Message[], message: Message): Message[] {
@@ -250,7 +279,12 @@ export function createChatStore(initial: ChatState = initialChatState()) {
     state = next
     listeners.forEach((listener) => listener())
   }
-  const reset = () => ({ ...initialChatState(), models: state.models, updateAvailable: state.updateAvailable })
+  const reset = () => ({
+    ...initialChatState(),
+    models: state.models,
+    modelsLoaded: state.modelsLoaded,
+    updateAvailable: state.updateAvailable,
+  })
 
   return {
     getState: () => state,
@@ -264,7 +298,12 @@ export function createChatStore(initial: ChatState = initialChatState()) {
       set(applyRunEvent(state, event))
     },
     setModels(models: ModelProfile[]) {
-      set({ ...state, models })
+      set({
+        ...state,
+        models,
+        modelsLoaded: true,
+        ...restoreModel(models, true, state.pendingModel || state.selectedModel),
+      })
     },
     checkSession() {
       set(reset())
@@ -275,8 +314,15 @@ export function createChatStore(initial: ChatState = initialChatState()) {
     setSending(sending: boolean, queuedId: string | null = null) {
       set({ ...state, sending, sendingQueuedId: sending ? queuedId : null })
     },
-    signIn(session: Session, stored: StoredQueue) {
-      set({ ...reset(), session, queue: stored.items, queuePause: stored.pause, trackedRunId: stored.trackedRunId })
+    signIn(session: Session, stored: StoredQueue, model = '') {
+      set({
+        ...reset(),
+        session,
+        queue: stored.items,
+        queuePause: stored.pause,
+        trackedRunId: stored.trackedRunId,
+        ...restoreModel(state.models, state.modelsLoaded, model),
+      })
     },
     enqueue(item: QueuedMessage) {
       set({ ...state, queue: [...state.queue, item] })
@@ -338,7 +384,7 @@ export function createChatStore(initial: ChatState = initialChatState()) {
       set({ ...state, activeConversationId: id })
     },
     selectModel(model: ModelChoice) {
-      set({ ...state, selectedModel: model })
+      set({ ...state, selectedModel: model, pendingModel: '' })
     },
     addConversation(conversation: Conversation) {
       set({

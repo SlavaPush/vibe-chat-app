@@ -1,4 +1,4 @@
-import type { ModelChoice, ModelId, ModelProfile, TextModelId } from '@/api/types'
+import type { ModelChoice, ModelProfile } from '@/api/types'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -9,22 +9,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { modelChoices, textModelOptions } from '@/store/conversations'
 
 interface ModelSelectorProps {
   models: ModelProfile[]
   value: ModelChoice
+  pending?: string
   onChange: (value: ModelChoice) => void
 }
 
-const isTextModel = (id: ModelId): id is TextModelId => id !== 'gpt-image-2.5-flare'
-
-export function ModelSelector({ models, value, onChange }: ModelSelectorProps) {
-  const textModels = models.flatMap((model) =>
-    model.kind === 'text' && model.selectable && isTextModel(model.id)
-      ? [{ value: model.id, label: model.label }]
-      : [],
-  )
-  const choices: ModelChoice[] = ['auto', 'image', ...textModels.map((model) => model.value)]
+export function ModelSelector({ models, value, pending = '', onChange }: ModelSelectorProps) {
+  const textModels = textModelOptions(models)
+  const choices = modelChoices(models)
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2 md:flex-none">
@@ -32,14 +28,14 @@ export function ModelSelector({ models, value, onChange }: ModelSelectorProps) {
         Модель
       </Label>
       <Select
-        value={value}
+        value={pending || value}
         onValueChange={(next) => {
           const choice = choices.find((item) => item === next)
           if (choice) onChange(choice)
         }}
       >
         <SelectTrigger id="model-select" className="w-full min-w-0 md:w-56" aria-describedby="model-select-hint">
-          <SelectValue />
+          <SelectValue>{pending ? 'Авто' : undefined}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="auto">Авто</SelectItem>

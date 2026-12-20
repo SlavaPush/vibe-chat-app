@@ -28,7 +28,9 @@ export function testState(): ChatState {
     runs: {},
     errors: {},
     models: contractExamples.ModelCatalog[0].items,
+    modelsLoaded: true,
     selectedModel: 'auto',
+    pendingModel: '',
     updateAvailable: false,
   }
 }

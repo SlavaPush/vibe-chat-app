@@ -168,6 +168,7 @@ export default function App({
                   <ModelSelector
                     models={state.models}
                     value={state.selectedModel}
+                    pending={state.pendingModel}
                     onChange={store.selectModel}
                   />
                   <ExportButton store={store} />

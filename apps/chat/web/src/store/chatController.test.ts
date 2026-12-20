@@ -1,11 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiRequestError, createApiClient, type ApiClient } from '@/api/client'
-import type { ApiError, Conversation, CreateRunRequest, Message, MessageList, RunEvent } from '@/api/types'
+import type {
+  ApiError,
+  Conversation,
+  CreateRunRequest,
+  Message,
+  MessageList,
+  ModelCatalog,
+  ModelChoice,
+  RunEvent,
+  Session,
+} from '@/api/types'
 import { contractExamples } from '@/mocks/contract-examples'
 import { CONVERSATION_ID, switchedRunEvents, testRun, testState } from '@/test/fixtures'
 import { createChatController } from './chatController'
 import { createChatStore, initialChatState, NO_CONVERSATION, type QueuedMessage } from './conversations'
-import { emptyQueue, queueKey, readQueue, writeQueue } from './queueStorage'
+import { emptyQueue, LOGIN_KEY, modelKey, queueKey, readModel, readQueue, writeModel, writeQueue } from './queueStorage'
 
 class FakeEventSource {
   static CLOSED = 2
@@ -1090,5 +1100,324 @@ describe('очередь сообщений', () => {
     expect(store.getState().session).toBeNull()
     expect(store.getState().queue).toEqual([])
     expect(store.getState().queuePause).toBeNull()
+  })
+})
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {}
+  let reject: (reason: unknown) => void = () => {}
+  const promise = new Promise<T>((ok, fail) => {
+    resolve = ok
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
+describe('выбор модели после обновления вкладки', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const catalog = contractExamples.ModelCatalog[0]
+  const session = testState().session!
+  const other = { ...session, user_id: 'other-user' }
+
+  function catalogApi(overrides: Partial<ApiClient> = {}): ApiClient {
+    return fakeApi({
+      models: vi.fn().mockResolvedValue(catalog),
+      createRun: runFactory(),
+      run: vi.fn().mockResolvedValue({ ...testRun('run-1').run, status: 'completed' }),
+      ...overrides,
+    })
+  }
+
+  async function choose(model: ModelChoice, api = catalogApi()) {
+    const page = setup(api)
+    await page.controller.start()
+    page.store.selectModel(model)
+    return page
+  }
+
+  it.each(['каталог', 'сеанс'])(
+    'после обновления в том же сеансе выбрана та же модель, если первым ответил %s',
+    async (first) => {
+      await choose('claude-sonnet-5-5')
+      const models = deferred<ModelCatalog>()
+      const me = deferred<Session>()
+      const reload = setup(catalogApi({ models: () => models.promise, me: () => me.promise }))
+      const started = reload.controller.start()
+      if (first === 'каталог') {
+        models.resolve(catalog)
+        await flush()
+        me.resolve(session)
+        await started
+      } else {
+        me.resolve(session)
+        await started
+        expect(reload.store.getState().selectedModel).toBe('auto')
+        models.resolve(catalog)
+        await flush()
+      }
+      expect(reload.store.getState().selectedModel).toBe('claude-sonnet-5-5')
+      expect(JSON.parse(window.sessionStorage.getItem(modelKey(session.user_id))!)).toEqual({
+        model: 'claude-sonnet-5-5',
+        ...origin,
+      })
+    },
+  )
+
+  it('ошибка или отсутствие ответа каталога не удаляют выбор, в запрос уходит «Авто» до успешной загрузки', async () => {
+    await choose('claude-haiku-5-5')
+    for (const models of [
+      vi.fn().mockRejectedValue(error(0, 'service_unavailable')),
+      vi.fn().mockRejectedValue(error(503, 'service_unavailable')),
+      vi.fn().mockReturnValue(new Promise(() => {})),
+    ]) {
+      const createRun = runFactory()
+      const reload = setup(catalogApi({ models, createRun }))
+      await reload.controller.start()
+      await flush()
+      expect(reload.store.getState()).toMatchObject({ selectedModel: 'auto', pendingModel: 'claude-haiku-5-5' })
+      expect(readModel(session.user_id, origin)).toBe('claude-haiku-5-5')
+      await reload.controller.send('Пока каталога нет')
+      expect(createRun.mock.calls[0][1].model).toBe('auto')
+    }
+    const reload = setup(catalogApi())
+    await reload.controller.start()
+    expect(reload.store.getState().selectedModel).toBe('claude-haiku-5-5')
+  })
+
+  it.each([
+    ['нет в каталоге', { items: catalog.items.filter((model) => model.id !== 'claude-sonnet-5-5') }],
+    [
+      'нельзя выбрать',
+      { items: catalog.items.map((model) => (model.id === 'claude-sonnet-5-5' ? { ...model, selectable: false } : model)) },
+    ],
+  ])('если модели %s, выбрано «Авто» и выбор не возвращается при следующем обновлении', async (_, changed) => {
+    await choose('claude-sonnet-5-5')
+    const createRun = runFactory()
+    const reload = setup(catalogApi({ models: vi.fn().mockResolvedValue(changed), createRun }))
+    await reload.controller.start()
+    expect(reload.store.getState().selectedModel).toBe('auto')
+    expect(window.sessionStorage.getItem(modelKey(session.user_id))).toBeNull()
+    await reload.controller.send('После смены каталога')
+    expect(createRun.mock.calls[0][1].model).toBe('auto')
+
+    const again = setup(catalogApi())
+    await again.controller.start()
+    expect(again.store.getState().selectedModel).toBe('auto')
+  })
+
+  it.each([
+    ['выход и вход того же пользователя в этой вкладке', nextSession, 'tab'],
+    ['выход и вход другого пользователя в этой вкладке', other, 'tab'],
+    ['вход того же пользователя в соседней вкладке', nextSession, 'neighbour'],
+    ['вход в соседней вкладке с тем же сроком сеанса', { ...session, csrf_token: 'other-token' }, 'neighbour'],
+    ['вход другого пользователя в соседней вкладке', other, 'neighbour'],
+  ] as const)('%s: выбрано «Авто», в том числе после обновления вкладки', async (_, next, where) => {
+    const me = vi.fn().mockResolvedValueOnce(session).mockResolvedValue(next)
+    const api = catalogApi({ me, createSession: vi.fn().mockResolvedValue(next) })
+    const { store, controller } = await choose('claude-haiku-5-5', api)
+    if (where === 'tab') {
+      await controller.signOutUser()
+      expect(store.getState().selectedModel).toBe('auto')
+      await controller.signIn(contractExamples.SessionRequest[0])
+    } else {
+      window.localStorage.setItem(LOGIN_KEY, 'вход в соседней вкладке')
+      await controller.start()
+    }
+    expect(store.getState().session).toEqual(next)
+    expect(store.getState().selectedModel).toBe('auto')
+
+    const reload = setup(api)
+    await reload.controller.start()
+    expect(reload.store.getState().session).toEqual(next)
+    expect(reload.store.getState().selectedModel).toBe('auto')
+  })
+
+  it('поздний ответ каталога не переносит выбор прежнего пользователя на нового', async () => {
+    await choose('claude-haiku-5-5')
+    const models = deferred<ModelCatalog>()
+    const reload = setup(catalogApi({ models: () => models.promise, createSession: vi.fn().mockResolvedValue(other) }))
+    await reload.controller.start()
+    expect(reload.store.getState().pendingModel).toBe('claude-haiku-5-5')
+    await reload.controller.signOutUser()
+    await reload.controller.signIn(contractExamples.SessionRequest[0])
+    models.resolve(catalog)
+    await flush()
+    expect(reload.store.getState().session).toEqual(other)
+    expect(reload.store.getState().selectedModel).toBe('auto')
+    expect(window.sessionStorage.getItem(modelKey(other.user_id))).toBeNull()
+  })
+
+  it.each([
+    ['удалена', { items: catalog.items.filter((model) => model.id !== 'claude-haiku-5-5') }],
+    [
+      'отключена',
+      { items: catalog.items.map((model) => (model.id === 'claude-haiku-5-5' ? { ...model, selectable: false } : model)) },
+    ],
+    ['не получена', null],
+  ] as const)('после «Повторить» модель в новом каталоге %s: выбор, запрос и следующее обновление', async (_, next) => {
+    await choose('claude-haiku-5-5')
+    const models = deferred<ModelCatalog>()
+    const createRun = runFactory()
+    const reload = setup(
+      catalogApi({
+        models: vi.fn().mockResolvedValueOnce(catalog).mockReturnValueOnce(models.promise),
+        me: vi.fn().mockRejectedValueOnce(error(503, 'service_unavailable')).mockResolvedValue(session),
+        createRun,
+      }),
+    )
+    await reload.controller.start()
+    expect(reload.store.getState().sessionError?.code).toBe('service_unavailable')
+    await reload.controller.start()
+    expect(reload.store.getState().selectedModel).toBe('claude-haiku-5-5')
+    if (next) models.resolve(next)
+    else models.reject(error(0, 'service_unavailable'))
+    await flush()
+    const expected = next ? 'auto' : 'claude-haiku-5-5'
+    expect(reload.store.getState().selectedModel).toBe(expected)
+    await reload.controller.send('После повторной загрузки каталога')
+    expect(createRun.mock.calls[0][1].model).toBe(expected)
+
+    const again = setup(catalogApi())
+    await again.controller.start()
+    expect(again.store.getState().selectedModel).toBe(expected)
+  })
+
+  it('ответ прежнего запроса каталога не заменяет новый каталог и выбор', async () => {
+    await choose('claude-haiku-5-5')
+    const stale = deferred<ModelCatalog>()
+    const reload = setup(
+      catalogApi({
+        models: vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(catalog),
+        me: vi.fn().mockRejectedValueOnce(error(503, 'service_unavailable')).mockResolvedValue(session),
+      }),
+    )
+    await reload.controller.start()
+    await reload.controller.start()
+    expect(reload.store.getState().selectedModel).toBe('claude-haiku-5-5')
+    stale.resolve({ items: catalog.items.filter((model) => model.id !== 'claude-haiku-5-5') })
+    await flush()
+    expect(reload.store.getState().models).toEqual(catalog.items)
+    expect(reload.store.getState().selectedModel).toBe('claude-haiku-5-5')
+    expect(readModel(session.user_id, origin)).toBe('claude-haiku-5-5')
+  })
+
+  it('ответ единственного запроса каталога применяется, если вход выполнен до этого ответа', async () => {
+    const models = deferred<ModelCatalog>()
+    const { store, controller } = setup(
+      catalogApi({
+        models: vi.fn().mockReturnValueOnce(models.promise),
+        me: vi.fn().mockRejectedValue(error(401, 'unauthorized')),
+        createSession: vi.fn().mockResolvedValue(session),
+      }),
+    )
+    await controller.start()
+    await controller.signIn(contractExamples.SessionRequest[0])
+    models.resolve(catalog)
+    await flush()
+    expect(store.getState()).toMatchObject({ models: catalog.items, modelsLoaded: true, selectedModel: 'auto' })
+    store.selectModel('gpt-6-luna')
+
+    const reload = setup(catalogApi())
+    await reload.controller.start()
+    expect(reload.store.getState().selectedModel).toBe('gpt-6-luna')
+  })
+
+  it('поздний ответ каталога не заменяет более поздний явный выбор', async () => {
+    await choose('claude-haiku-5-5')
+    const models = deferred<ModelCatalog>()
+    const reload = setup(catalogApi({ models: () => models.promise }))
+    await reload.controller.start()
+    reload.store.selectModel('image')
+    models.resolve(catalog)
+    await flush()
+    expect(reload.store.getState().selectedModel).toBe('image')
+    expect(readModel(session.user_id, origin)).toBe('image')
+  })
+
+  it('явный выбор «Авто» и «Генерация изображения» сохраняется, встроенный вариант не ждёт каталога', async () => {
+    const first = await choose('claude-haiku-5-5')
+    first.store.selectModel('auto')
+    expect(window.sessionStorage.getItem(modelKey(session.user_id))).toBeNull()
+    const reload = setup(catalogApi())
+    await reload.controller.start()
+    expect(reload.store.getState().selectedModel).toBe('auto')
+
+    reload.store.selectModel('image')
+    const createRun = runFactory()
+    const again = setup(catalogApi({ models: vi.fn().mockRejectedValue(error(0, 'service_unavailable')), createRun }))
+    await again.controller.start()
+    expect(again.store.getState()).toMatchObject({ selectedModel: 'image', pendingModel: '' })
+    await again.controller.send('Нарисуй кота')
+    expect(createRun.mock.calls[0][1].model).toBe('image')
+  })
+
+  it('восстановление выбора не меняет модель, ключ и порядок сообщений в очереди', async () => {
+    const { run, userMessage } = testRun('run-a')
+    writeQueue(session.user_id, { ...origin, items: [queueItem('Из очереди')], pause: null, trackedRunId: run.id })
+    writeModel(session.user_id, 'claude-haiku-5-5', origin)
+    const models = deferred<ModelCatalog>()
+    const createRun = runFactory()
+    const { store, controller, sources } = setup(
+      catalogApi({
+        models: () => models.promise,
+        createRun,
+        run: vi.fn().mockResolvedValue({ ...run, status: 'running' }),
+        messages: vi.fn().mockResolvedValue({
+          items: [userMessage],
+          active_run_id: run.id,
+          runs: [{ ...run, status: 'running' }],
+        }),
+      }),
+    )
+    await controller.start()
+    await flush()
+    await controller.send('Во время загрузки каталога')
+    models.resolve(catalog)
+    await flush()
+    expect(store.getState().selectedModel).toBe('claude-haiku-5-5')
+    const queued = store.getState().queue
+    expect(queued.map((item) => [item.text, item.model])).toEqual([
+      ['Из очереди', 'claude-sonnet-5-5'],
+      ['Во время загрузки каталога', 'auto'],
+    ])
+    expect(createRun).not.toHaveBeenCalled()
+
+    emit(sources, run.id, 'completed')
+    await flush()
+    emit(sources, 'run-1', 'completed')
+    await flush()
+    expect(createRun.mock.calls.map(([, body]) => body)).toEqual(
+      queued.map((item) => ({ text: item.text, model: item.model, idempotency_key: item.idempotencyKey })),
+    )
+    expect(store.getState().queue).toEqual([])
+  })
+
+  it('при повреждённой записи и недоступном sessionStorage чат работает', async () => {
+    window.sessionStorage.setItem(modelKey(session.user_id), '{не json')
+    const corrupted = setup(catalogApi())
+    await corrupted.controller.start()
+    expect(corrupted.store.getState().selectedModel).toBe('auto')
+
+    writeModel(session.user_id, 'gpt-404', origin)
+    const unknown = setup(catalogApi())
+    await unknown.controller.start()
+    expect(unknown.store.getState().selectedModel).toBe('auto')
+    expect(window.sessionStorage.getItem(modelKey(session.user_id))).toBeNull()
+
+    for (const method of ['getItem', 'setItem', 'removeItem'] as const) {
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new Error('denied')
+      })
+    }
+    const createRun = runFactory()
+    const blocked = setup(catalogApi({ createRun }))
+    await blocked.controller.start()
+    blocked.store.selectModel('claude-haiku-5-5')
+    await blocked.controller.send('Без хранилища')
+    expect(createRun.mock.calls[0][1].model).toBe('claude-haiku-5-5')
+    const reload = setup(catalogApi())
+    await reload.controller.start()
+    expect(reload.store.getState().selectedModel).toBe('auto')
   })
 })

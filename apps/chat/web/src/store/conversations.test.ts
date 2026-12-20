@@ -9,7 +9,9 @@ import {
   initialChatState,
   isIncomplete,
   pendingMessageId,
+  type QueuedMessage,
 } from './conversations'
+import { emptyQueue } from './queueStorage'
 
 function finishedRun(id: string, status: RunStatus, error: ApiError | null): Run {
   return { ...testRun(id).run, status, error, assistant_message_id: `${id}-assistant` }
@@ -27,6 +29,102 @@ describe('начальное состояние', () => {
   it('по умолчанию выбрана модель «Авто»', () => {
     expect(initialChatState().selectedModel).toBe('auto')
     expect(createChatStore().getState().selectedModel).toBe('auto')
+  })
+})
+
+describe('восстановление выбора модели', () => {
+  const session = testState().session!
+  const catalog = testState().models
+  const sonnet = 'claude-sonnet-5-5'
+  const hidden = catalog.map((model) => (model.id === sonnet ? { ...model, selectable: false } : model))
+
+  it('сохранённая модель выбирается после загрузки каталога при любом порядке ответов', () => {
+    const later = createChatStore()
+    later.signIn(session, emptyQueue(), sonnet)
+    expect(later.getState()).toMatchObject({ selectedModel: 'auto', pendingModel: sonnet })
+    later.setModels(catalog)
+    expect(later.getState()).toMatchObject({ selectedModel: sonnet, pendingModel: '' })
+
+    const earlier = createChatStore()
+    earlier.setModels(catalog)
+    earlier.signIn(session, emptyQueue(), sonnet)
+    expect(earlier.getState()).toMatchObject({ selectedModel: sonnet, pendingModel: '' })
+  })
+
+  it.each([
+    ['модели нет в каталоге', catalog.filter((model) => model.id !== sonnet), sonnet],
+    ['модель недоступна для выбора', hidden, sonnet],
+    ['каталог пуст', [], sonnet],
+    ['сохранена модель изображений', catalog, 'gpt-image-2.5-flare'],
+    ['сохранено неизвестное значение', catalog, 'gpt-404'],
+  ])('%s: после успешной загрузки каталога выбрано «Авто» при любом порядке ответов', (_, models, model) => {
+    const later = createChatStore()
+    later.signIn(session, emptyQueue(), model)
+    later.setModels(models)
+    const earlier = createChatStore()
+    earlier.setModels(models)
+    earlier.signIn(session, emptyQueue(), model)
+    for (const store of [later, earlier]) {
+      expect(store.getState()).toMatchObject({ selectedModel: 'auto', pendingModel: '' })
+    }
+  })
+
+  it.each([
+    ['модели нет в новом каталоге', catalog.filter((model) => model.id !== sonnet)],
+    ['модель стала недоступна для выбора', hidden],
+  ])('%s: уже выбранная модель заменяется на «Авто», «Генерация изображения» остаётся', (_, models) => {
+    const restored = createChatStore()
+    restored.setModels(catalog)
+    restored.signIn(session, emptyQueue(), sonnet)
+    expect(restored.getState().selectedModel).toBe(sonnet)
+    restored.setModels(models)
+    expect(restored.getState().selectedModel).toBe('auto')
+
+    const queued: QueuedMessage = {
+      id: 'q1',
+      conversationId: CONVERSATION_ID,
+      text: 'В очереди',
+      model: sonnet,
+      idempotencyKey: 'key-1',
+      createdAt: '2026-10-24T05:00:00Z',
+    }
+    const chosen = createChatStore({ ...testState(), queue: [queued] })
+    chosen.selectModel(sonnet)
+    chosen.setModels(models)
+    expect(chosen.getState().selectedModel).toBe('auto')
+    expect(chosen.getState().queue).toEqual([queued])
+
+    const image = createChatStore(testState())
+    image.selectModel('image')
+    image.setModels(models)
+    expect(image.getState().selectedModel).toBe('image')
+  })
+
+  it('встроенные «Авто» и «Генерация изображения» восстанавливаются без каталога и не зависят от него', () => {
+    for (const model of ['auto', 'image'] as const) {
+      const store = createChatStore()
+      store.signIn(session, emptyQueue(), model)
+      expect(store.getState()).toMatchObject({ selectedModel: model, pendingModel: '' })
+      store.setModels([])
+      expect(store.getState().selectedModel).toBe(model)
+    }
+  })
+
+  it('явный выбор, выход и новая проверка сеанса отменяют ожидающее восстановление', () => {
+    const chosen = createChatStore()
+    chosen.signIn(session, emptyQueue(), sonnet)
+    chosen.selectModel('image')
+    chosen.setModels(catalog)
+    expect(chosen.getState()).toMatchObject({ selectedModel: 'image', pendingModel: '' })
+
+    for (const end of ['signOut', 'checkSession'] as const) {
+      const store = createChatStore()
+      store.signIn(session, emptyQueue(), sonnet)
+      store[end]()
+      store.signIn({ ...session, user_id: 'other-user' }, emptyQueue())
+      store.setModels(catalog)
+      expect(store.getState()).toMatchObject({ selectedModel: 'auto', pendingModel: '' })
+    }
   })
 })
 
