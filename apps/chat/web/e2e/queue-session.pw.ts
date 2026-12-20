@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { queueKey } from '../src/store/queueStorage'
-import { fixtures, mockApi } from './office/support/mock-api'
+import { fixtures, mockApi } from './factory/support/mock-api'
 
 test('после смены сеанса очередь ждёт команды с клавиатуры', async ({ page }) => {
   const sent: string[] = []

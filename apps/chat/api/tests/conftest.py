@@ -46,7 +46,7 @@ def database_url() -> str:
         if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone():
             conn.execute(pg_sql.SQL("CREATE DATABASE {}").format(pg_sql.Identifier(name)))
     with psycopg.connect(TEST_DATABASE_URL) as conn:
-        for role in ("registry_owner", "registry_admin", "office", "qa_api", "chat_stage", "chat_demo_a", "qa_runner"):
+        for role in ("registry_owner", "registry_admin", "factory", "qa_api", "chat_stage", "chat_demo_a", "qa_runner"):
             if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
                 conn.execute(pg_sql.SQL("CREATE ROLE {}").format(pg_sql.Identifier(role)))
             if role in ("chat_stage", "chat_demo_a", "qa_runner"):

@@ -43,7 +43,7 @@ function buildEvents(runId: string, conversationId: string, stage: Stage): strin
           code: "provider_unavailable",
           message: "Модели временно недоступны. Повторите запрос позже.",
           retryable: true,
-          operation_id: "op_office_mock",
+          operation_id: "op_factory_mock",
         },
       },
     ]);
