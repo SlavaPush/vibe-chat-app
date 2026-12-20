@@ -43,7 +43,7 @@
           { "context": "chat-api", "integration_id": 15368 },
           { "context": "chat-web", "integration_id": 15368 },
           { "context": "chat-containers", "integration_id": 15368 },
-          { "context": "office-paths", "integration_id": 15368 }
+          { "context": "factory-paths", "integration_id": 15368 }
         ]
       }
     }

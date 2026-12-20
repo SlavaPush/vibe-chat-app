@@ -1,4 +1,4 @@
-name: Office paths
+name: Factory paths
 
 on:
   pull_request_target:
@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  office-paths:
-    if: startsWith(github.head_ref, 'office/')
+  factory-paths:
+    if: startsWith(github.head_ref, 'factory/')
     runs-on: ubuntu-latest
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -23,13 +23,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: SlavaPush/vibe-studio
-          ref: b23d73feb3656e3bad826a4e6bb68e03506272be
+          ref: d9e181ad13ec6c9f5e39010550c2ba3bbb58d7d5
           path: vibe-studio
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.2
         with:
-          working-directory: vibe-studio/apps/office/api
+          working-directory: vibe-studio/apps/factory/api
       - run: uv sync --locked
-        working-directory: vibe-studio/apps/office/api
+        working-directory: vibe-studio/apps/factory/api
       - run: uv run python -m scripts.check_branch --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$HEAD_SHA"
-        working-directory: vibe-studio/apps/office/api
+        working-directory: vibe-studio/apps/factory/api

@@ -63,7 +63,7 @@ type RunRecord = Record<string, unknown>
 const NOW = '2026-10-23T18:30:00Z'
 
 function apiError(code: string, message: string) {
-  return { code, message, retryable: false, operation_id: 'op_office_mock' }
+  return { code, message, retryable: false, operation_id: 'op_factory_mock' }
 }
 
 function notFound(): MockReply {

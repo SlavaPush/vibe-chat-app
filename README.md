@@ -10,7 +10,7 @@
 |---|---|
 | `apps/chat/` | Чат: API, интерфейс, контракт и образ Docker |
 | `.github/workflows/ci.yml` | Проверки `chat-api`, `chat-web` и `chat-containers` для PR и `main` |
-| `.github/workflows/office-paths.yml` | Проверка `office-paths` для веток офиса `office/*` |
+| `.github/workflows/factory-paths.yml` | Проверка `factory-paths` для веток фабрики `factory/*` |
 | `.github/rulesets/main.json` | Правила ветки `main`. Все четыре проверки обязательны |
 | `.github/CODEOWNERS` | Пути, изменения которых одобряет владелец |
 
@@ -20,9 +20,9 @@
 
 ## Проверка путей
 
-Офис из репозитория `vibe-studio` создаёт в этом репозитории ветки `office/*`. Проверка `office-paths` сверяет изменённые в них пути с политикой офиса.
+Фабрика из репозитория `vibe-studio` создаёт в этом репозитории ветки `factory/*`. Проверка `factory-paths` сверяет изменённые в них пути с политикой фабрики.
 
-Скрипт проверки и политику workflow берёт из `vibe-studio` по полному SHA в поле `ref`. Ветку PR он читает только как данные Git и её код не выполняет. После изменения `apps/office/policies/paths.yaml` или кода проверки в `vibe-studio` нужно обновить этот SHA.
+Скрипт проверки и политику workflow берёт из `vibe-studio` по полному SHA в поле `ref`. Ветку PR он читает только как данные Git и её код не выполняет. После изменения `apps/factory/policies/paths.yaml` или кода проверки в `vibe-studio` нужно обновить этот SHA.
 
 ## История
 

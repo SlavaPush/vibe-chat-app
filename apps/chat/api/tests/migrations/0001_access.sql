@@ -1,6 +1,6 @@
 ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 REVOKE ALL ON SCHEMA access FROM PUBLIC;
-GRANT USAGE ON SCHEMA access TO chat_stage, chat_demo_a, office, qa_api, qa_runner, registry_admin;
+GRANT USAGE ON SCHEMA access TO chat_stage, chat_demo_a, factory, qa_api, qa_runner, registry_admin;
 
 CREATE TABLE access.accounts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -28,7 +28,7 @@ CREATE TABLE access.accounts (
 
 CREATE TABLE access.applications (
   role_name text PRIMARY KEY,
-  app text NOT NULL CHECK (app IN ('chat', 'office', 'qa', 'qa_runner', 'admin')),
+  app text NOT NULL CHECK (app IN ('chat', 'factory', 'qa', 'qa_runner', 'admin')),
   environment text CHECK (environment IN ('stage', 'demo-a')),
   CHECK ((environment IS NOT NULL) = (app = 'chat'))
 );
@@ -36,7 +36,7 @@ CREATE TABLE access.applications (
 CREATE TABLE access.events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at timestamptz NOT NULL DEFAULT now(),
-  app text NOT NULL CHECK (app IN ('chat', 'office', 'qa', 'qa_runner', 'admin')),
+  app text NOT NULL CHECK (app IN ('chat', 'factory', 'qa', 'qa_runner', 'admin')),
   environment text CHECK (environment IN ('stage', 'demo-a')),
   event text NOT NULL CHECK (event IN (
     'login', 'login_denied', 'logout', 'create', 'reset', 'suspend', 'resume', 'revoke', 'paid_stop', 'paid_allow'
@@ -47,9 +47,9 @@ CREATE TABLE access.events (
   CHECK (
     (environment IS NOT NULL) = (app IN ('chat', 'qa_runner'))
     AND (
-      event IN ('login', 'logout') AND app IN ('chat', 'office', 'qa')
+      event IN ('login', 'logout') AND app IN ('chat', 'factory', 'qa')
         AND account_id IS NOT NULL AND result = 'ok' AND reason IS NULL
-      OR event = 'login_denied' AND app IN ('chat', 'office', 'qa')
+      OR event = 'login_denied' AND app IN ('chat', 'factory', 'qa')
         AND result = 'denied' AND reason IS NOT NULL AND (account_id IS NULL) = (reason = 'unknown_login')
       OR event IN ('create', 'reset', 'suspend', 'resume', 'revoke')
         AND (app = 'admin' OR app = 'qa_runner' AND event IN ('create', 'revoke'))
@@ -92,7 +92,7 @@ LANGUAGE sql
 STABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
-  SELECT a.kind = 'participant' AND c.app IN ('chat', 'office', 'qa', 'qa_runner')
+  SELECT a.kind = 'participant' AND c.app IN ('chat', 'factory', 'qa', 'qa_runner')
     OR a.kind = 'test' AND (c.app = 'qa_runner' OR c.app = 'chat' AND c.environment = a.environment)
 $$;
 REVOKE ALL ON FUNCTION access.visible(access.accounts, access.applications) FROM PUBLIC;
@@ -114,7 +114,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  c access.applications := access.caller(ARRAY['chat', 'office', 'qa']);
+  c access.applications := access.caller(ARRAY['chat', 'factory', 'qa']);
 BEGIN
   IF p_login IS NULL THEN
     RAISE EXCEPTION 'p_login не задан' USING ERRCODE = '22023';
@@ -126,7 +126,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.login_lookup(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.login_lookup(text) TO chat_stage, chat_demo_a, office, qa_api;
+GRANT EXECUTE ON FUNCTION access.login_lookup(text) TO chat_stage, chat_demo_a, factory, qa_api;
 
 CREATE FUNCTION access.login_finish(p_account_id uuid, p_access_version integer, p_password_ok boolean)
 RETURNS TABLE (
@@ -145,7 +145,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  c access.applications := access.caller(ARRAY['chat', 'office', 'qa']);
+  c access.applications := access.caller(ARRAY['chat', 'factory', 'qa']);
   a access.accounts;
   v_reason text;
 BEGIN
@@ -178,7 +178,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.login_finish(uuid, integer, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.login_finish(uuid, integer, boolean) TO chat_stage, chat_demo_a, office, qa_api;
+GRANT EXECUTE ON FUNCTION access.login_finish(uuid, integer, boolean) TO chat_stage, chat_demo_a, factory, qa_api;
 
 CREATE FUNCTION access.record_logout(p_account_id uuid)
 RETURNS void
@@ -187,7 +187,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  c access.applications := access.caller(ARRAY['chat', 'office', 'qa']);
+  c access.applications := access.caller(ARRAY['chat', 'factory', 'qa']);
 BEGIN
   IF p_account_id IS NULL THEN
     RAISE EXCEPTION 'p_account_id не задан' USING ERRCODE = '22023';
@@ -199,7 +199,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.record_logout(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.record_logout(uuid) TO chat_stage, chat_demo_a, office, qa_api;
+GRANT EXECUTE ON FUNCTION access.record_logout(uuid) TO chat_stage, chat_demo_a, factory, qa_api;
 
 CREATE FUNCTION access.account_status(p_account_id uuid)
 RETURNS TABLE (
@@ -217,7 +217,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  c access.applications := access.caller(ARRAY['chat', 'office', 'qa', 'qa_runner']);
+  c access.applications := access.caller(ARRAY['chat', 'factory', 'qa', 'qa_runner']);
 BEGIN
   IF p_account_id IS NULL THEN
     RAISE EXCEPTION 'p_account_id не задан' USING ERRCODE = '22023';
@@ -230,7 +230,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.account_status(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.account_status(uuid) TO chat_stage, chat_demo_a, office, qa_api, qa_runner;
+GRANT EXECUTE ON FUNCTION access.account_status(uuid) TO chat_stage, chat_demo_a, factory, qa_api, qa_runner;
 
 CREATE FUNCTION access.paid_operations_allowed()
 RETURNS boolean
@@ -239,13 +239,13 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-  PERFORM access.caller(ARRAY['chat', 'office', 'qa', 'qa_runner', 'admin']);
+  PERFORM access.caller(ARRAY['chat', 'factory', 'qa', 'qa_runner', 'admin']);
   RETURN (SELECT s.paid_allowed FROM access.settings AS s);
 END
 $$;
 REVOKE ALL ON FUNCTION access.paid_operations_allowed() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION access.paid_operations_allowed()
-  TO chat_stage, chat_demo_a, office, qa_api, qa_runner, registry_admin;
+  TO chat_stage, chat_demo_a, factory, qa_api, qa_runner, registry_admin;
 
 CREATE FUNCTION access.admin_create(p_login text, p_display_name text, p_password_hash text)
 RETURNS uuid
@@ -355,7 +355,7 @@ RETURNS TABLE (
   created_at timestamptz,
   last_login_chat_stage timestamptz,
   last_login_chat_demo_a timestamptz,
-  last_login_office timestamptz,
+  last_login_factory timestamptz,
   last_login_qa timestamptz
 )
 LANGUAGE plpgsql
@@ -368,7 +368,7 @@ BEGIN
     SELECT a.login, a.display_name, a.state, a.created_at,
       max(e.at) FILTER (WHERE e.app = 'chat' AND e.environment = 'stage'),
       max(e.at) FILTER (WHERE e.app = 'chat' AND e.environment = 'demo-a'),
-      max(e.at) FILTER (WHERE e.app = 'office'),
+      max(e.at) FILTER (WHERE e.app = 'factory'),
       max(e.at) FILTER (WHERE e.app = 'qa')
     FROM access.accounts AS a
     LEFT JOIN access.events AS e ON e.account_id = a.id AND e.event = 'login'

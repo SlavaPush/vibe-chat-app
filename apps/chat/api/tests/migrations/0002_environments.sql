@@ -1,5 +1,5 @@
 REVOKE ALL ON SCHEMA environments FROM PUBLIC;
-GRANT USAGE ON SCHEMA environments TO office, qa_api, qa_runner, registry_admin;
+GRANT USAGE ON SCHEMA environments TO factory, qa_api, qa_runner, registry_admin;
 
 CREATE TABLE environments.versions (
   environment text NOT NULL CHECK (environment IN ('stage', 'demo-a')),
@@ -9,13 +9,13 @@ CREATE TABLE environments.versions (
   base_sha text CHECK (base_sha ~ '\A[0-9a-f]{40}\Z' AND base_sha <> commit_sha),
   change text NOT NULL CHECK (change IN ('register', 'release', 'rollback')),
   release_ref text CHECK (release_ref ~ '\Arel_[A-Za-z0-9]{1,60}\Z'),
-  source text NOT NULL CHECK (source IN ('admin', 'office')),
+  source text NOT NULL CHECK (source IN ('admin', 'factory')),
   registered_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (environment, version_no),
   UNIQUE (environment, release_ref),
   CHECK (
     source = 'admin' AND change = 'register' AND release_ref IS NULL
-    OR source = 'office' AND environment = 'stage' AND change IN ('release', 'rollback') AND release_ref IS NOT NULL
+    OR source = 'factory' AND environment = 'stage' AND change IN ('release', 'rollback') AND release_ref IS NOT NULL
   ),
   CHECK (environment <> 'demo-a' OR base_sha IS NOT NULL)
 );
@@ -37,7 +37,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-  PERFORM access.caller(ARRAY['office', 'qa', 'qa_runner', 'admin']);
+  PERFORM access.caller(ARRAY['factory', 'qa', 'qa_runner', 'admin']);
   RETURN QUERY
     SELECT DISTINCT ON (v.environment)
       v.environment, v.version_no, v.url, v.commit_sha, v.base_sha, v.change, v.release_ref, v.source, v.registered_at
@@ -46,7 +46,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION environments.current() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION environments.current() TO office, qa_api, qa_runner, registry_admin;
+GRANT EXECUTE ON FUNCTION environments.current() TO factory, qa_api, qa_runner, registry_admin;
 
 CREATE FUNCTION environments.register(
   p_environment text,
@@ -62,7 +62,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  c access.applications := access.caller(ARRAY['admin', 'office']);
+  c access.applications := access.caller(ARRAY['admin', 'factory']);
   v_previous environments.versions;
   v_current environments.versions;
   v_version integer;
@@ -75,7 +75,7 @@ BEGIN
       p_change IS DISTINCT FROM 'register' OR p_release_ref IS NOT NULL
       OR p_environment = 'demo-a' AND p_base_sha IS NULL
     )
-    OR c.app = 'office' AND (
+    OR c.app = 'factory' AND (
       p_environment <> 'stage' OR p_change IS NULL OR p_change NOT IN ('release', 'rollback')
       OR p_base_sha IS NOT NULL OR p_release_ref IS NULL OR p_release_ref !~ '\Arel_[A-Za-z0-9]{1,60}\Z'
     )
@@ -83,7 +83,7 @@ BEGIN
     RAISE EXCEPTION 'неверные аргументы' USING ERRCODE = '22023';
   END IF;
   PERFORM pg_advisory_xact_lock(hashtext('environments.' || p_environment));
-  IF c.app = 'office' THEN
+  IF c.app = 'factory' THEN
     SELECT * INTO v_previous FROM environments.versions AS v
     WHERE v.environment = p_environment AND v.release_ref = p_release_ref;
     IF FOUND THEN
@@ -97,7 +97,7 @@ BEGIN
   WHERE v.environment = p_environment
   ORDER BY v.version_no DESC
   LIMIT 1;
-  IF c.app = 'office' AND (NOT FOUND OR v_current.url <> p_url) THEN
+  IF c.app = 'factory' AND (NOT FOUND OR v_current.url <> p_url) THEN
     RAISE EXCEPTION 'нет текущей версии или адрес отличается' USING ERRCODE = '22023';
   END IF;
   INSERT INTO environments.versions (environment, version_no, url, commit_sha, base_sha, change, release_ref, source)
@@ -120,4 +120,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION environments.register(text, text, text, text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION environments.register(text, text, text, text, text, text) TO office, registry_admin;
+GRANT EXECUTE ON FUNCTION environments.register(text, text, text, text, text, text) TO factory, registry_admin;
