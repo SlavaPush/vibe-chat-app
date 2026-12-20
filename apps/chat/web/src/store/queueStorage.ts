@@ -11,6 +11,10 @@ export function queueKey(userId: string): string {
   return `vibe-chat:queue:${userId}`
 }
 
+export function modelKey(userId: string): string {
+  return `vibe-chat:model:${userId}`
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -80,6 +84,26 @@ export function writeQueue(userId: string, queue: StoredQueue): void {
     const key = queueKey(userId)
     if (queue.items.length === 0 && !queue.pause && !queue.trackedRunId) window.sessionStorage.removeItem(key)
     else window.sessionStorage.setItem(key, JSON.stringify(queue))
+  } catch {
+    return
+  }
+}
+
+export function readModel(userId: string, origin: Pick<StoredQueue, 'expires_at' | 'loginId'>): string {
+  try {
+    const value: unknown = JSON.parse(window.sessionStorage.getItem(modelKey(userId)) ?? 'null')
+    if (!isRecord(value) || value.expires_at !== origin.expires_at || value.loginId !== origin.loginId) return ''
+    return isString(value.model) ? value.model : ''
+  } catch {
+    return ''
+  }
+}
+
+export function writeModel(userId: string, model: string, origin: Pick<StoredQueue, 'expires_at' | 'loginId'>): void {
+  try {
+    const key = modelKey(userId)
+    if (model === 'auto') window.sessionStorage.removeItem(key)
+    else window.sessionStorage.setItem(key, JSON.stringify({ model, ...origin }))
   } catch {
     return
   }

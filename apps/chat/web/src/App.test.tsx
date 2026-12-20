@@ -410,6 +410,119 @@ describe('App', () => {
     window.localStorage.clear()
   })
 
+  it('после обновления вкладки показывает выбранную модель, а до загрузки каталога — «Авто»', async () => {
+    const catalog = contractExamples.ModelCatalog[0]
+    let resolveModels: (value: typeof catalog) => void = () => {}
+    const api = {
+      models: vi
+        .fn()
+        .mockResolvedValueOnce(catalog)
+        .mockReturnValueOnce(new Promise((resolve) => (resolveModels = resolve))),
+      me: vi.fn().mockResolvedValue(testState().session),
+      conversations: vi.fn().mockResolvedValue({ items: testState().conversations }),
+      messages: vi.fn().mockResolvedValue({ items: [], active_run_id: null, runs: [] }),
+    } as unknown as ApiClient
+    const open = async () => {
+      const store = createChatStore(initialChatState())
+      const controller = createChatController(store, api)
+      const view = render(<App store={store} controller={controller} />)
+      await act(() => controller.start())
+      return view
+    }
+    const model = () => screen.getByRole('combobox', { name: 'Модель' })
+
+    const page = await open()
+    fireEvent.click(model())
+    fireEvent.click(await screen.findByRole('option', { name: 'Claude Haiku 5.5' }))
+    await waitFor(() => expect(model()).toHaveTextContent('Claude Haiku 5.5'))
+    page.unmount()
+
+    await open()
+    expect(model()).toHaveTextContent('Авто')
+    await act(async () => resolveModels(catalog))
+    expect(model()).toHaveTextContent('Claude Haiku 5.5')
+    window.localStorage.clear()
+  })
+
+  it.each([
+    { action: 'мышь', answered: true, label: 'Авто', sent: 'auto' },
+    { action: 'клавиатура', answered: true, label: 'Авто', sent: 'auto' },
+    { action: 'Escape', answered: true, label: 'Claude Haiku 5.5', sent: 'claude-haiku-5-5' },
+    { action: 'мышь', answered: false, label: 'Авто', sent: 'auto' },
+  ] as const)(
+    'до загрузки каталога действие в списке ($action, каталог получен: $answered) задаёт выбор, запрос и следующее обновление',
+    async ({ action, answered, label, sent }) => {
+      const catalog = contractExamples.ModelCatalog[0]
+      let release: (value: typeof catalog) => void = () => {}
+      let fail: (reason: unknown) => void = () => {}
+      const createRun = vi.fn().mockResolvedValue(testRun('run-choice').run)
+      const api = {
+        models: vi
+          .fn()
+          .mockResolvedValueOnce(catalog)
+          .mockReturnValueOnce(
+            new Promise((resolve, reject) => {
+              release = resolve
+              fail = reject
+            }),
+          )
+          .mockResolvedValue(catalog),
+        me: vi.fn().mockResolvedValue(testState().session),
+        conversations: vi.fn().mockResolvedValue({ items: testState().conversations }),
+        messages: vi.fn().mockResolvedValue({ items: [], active_run_id: null, runs: [] }),
+        run: vi.fn().mockResolvedValue({ ...testRun('run-choice').run, status: 'completed' }),
+        createRun,
+      } as unknown as ApiClient
+      const openEvents = () => ({ addEventListener: () => {}, close: () => {} }) as unknown as EventSource
+      const open = async () => {
+        const store = createChatStore(initialChatState())
+        const controller = createChatController(store, api, openEvents)
+        const view = render(<App store={store} controller={controller} />)
+        await act(() => controller.start())
+        return { view, controller }
+      }
+      const model = () => screen.getByRole('combobox', { name: 'Модель' })
+
+      const first = await open()
+      fireEvent.click(model())
+      fireEvent.click(await screen.findByRole('option', { name: 'Claude Haiku 5.5' }))
+      await waitFor(() => expect(model()).toHaveTextContent('Claude Haiku 5.5'))
+      first.view.unmount()
+
+      const second = await open()
+      expect(model()).toHaveTextContent('Авто')
+      if (action === 'мышь') {
+        fireEvent.click(model())
+        fireEvent.click(await screen.findByRole('option', { name: 'Авто' }))
+      } else {
+        model().focus()
+        fireEvent.keyDown(model(), { key: 'Enter' })
+        const auto = await screen.findByRole('option', { name: 'Авто' })
+        await waitFor(() => expect(auto).toHaveFocus())
+        fireEvent.keyDown(auto, { key: action === 'клавиатура' ? 'Enter' : 'Escape' })
+      }
+      await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+      await act(async () =>
+        answered
+          ? release(catalog)
+          : fail(
+              new ApiRequestError(
+                { code: 'service_unavailable', message: 'Сервис недоступен.', retryable: true, operation_id: 'op' },
+                503,
+              ),
+            ),
+      )
+      expect(model()).toHaveTextContent(label)
+      await act(() => second.controller.send('Проверка выбора'))
+      expect(createRun.mock.calls[0][1].model).toBe(sent)
+      second.view.unmount()
+
+      await open()
+      expect(model()).toHaveTextContent(label)
+      window.localStorage.clear()
+    },
+  )
+
   it('до ответа /api/me показывает загрузку, а после 401 — экран входа', async () => {
     let reject: (reason: unknown) => void = () => {}
     const api = {
