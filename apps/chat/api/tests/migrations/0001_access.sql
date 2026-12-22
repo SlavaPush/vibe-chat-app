@@ -1,6 +1,6 @@
 ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 REVOKE ALL ON SCHEMA access FROM PUBLIC;
-GRANT USAGE ON SCHEMA access TO chat_stage, chat_demo_a, factory, qa_api, qa_runner, registry_admin;
+GRANT USAGE ON SCHEMA access TO chat_stage, chat_prod, factory, qa_api, qa_runner, registry_admin;
 
 CREATE TABLE access.accounts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -13,7 +13,7 @@ CREATE TABLE access.accounts (
   ),
   access_version integer NOT NULL DEFAULT 1 CHECK (access_version >= 1),
   suspension_seq integer NOT NULL DEFAULT 0 CHECK (suspension_seq >= 0),
-  environment text CHECK (environment IN ('stage', 'demo-a')),
+  environment text CHECK (environment IN ('stage', 'prod')),
   expires_at timestamptz,
   messages_allowed integer CHECK (messages_allowed IN (0, 1)),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -29,7 +29,7 @@ CREATE TABLE access.accounts (
 CREATE TABLE access.applications (
   role_name text PRIMARY KEY,
   app text NOT NULL CHECK (app IN ('chat', 'factory', 'qa', 'qa_runner', 'admin')),
-  environment text CHECK (environment IN ('stage', 'demo-a')),
+  environment text CHECK (environment IN ('stage', 'prod')),
   CHECK ((environment IS NOT NULL) = (app = 'chat'))
 );
 
@@ -37,7 +37,7 @@ CREATE TABLE access.events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   at timestamptz NOT NULL DEFAULT now(),
   app text NOT NULL CHECK (app IN ('chat', 'factory', 'qa', 'qa_runner', 'admin')),
-  environment text CHECK (environment IN ('stage', 'demo-a')),
+  environment text CHECK (environment IN ('stage', 'prod')),
   event text NOT NULL CHECK (event IN (
     'login', 'login_denied', 'logout', 'create', 'reset', 'suspend', 'resume', 'revoke', 'paid_stop', 'paid_allow'
   )),
@@ -126,7 +126,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.login_lookup(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.login_lookup(text) TO chat_stage, chat_demo_a, factory, qa_api;
+GRANT EXECUTE ON FUNCTION access.login_lookup(text) TO chat_stage, chat_prod, factory, qa_api;
 
 CREATE FUNCTION access.login_finish(p_account_id uuid, p_access_version integer, p_password_ok boolean)
 RETURNS TABLE (
@@ -178,7 +178,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.login_finish(uuid, integer, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.login_finish(uuid, integer, boolean) TO chat_stage, chat_demo_a, factory, qa_api;
+GRANT EXECUTE ON FUNCTION access.login_finish(uuid, integer, boolean) TO chat_stage, chat_prod, factory, qa_api;
 
 CREATE FUNCTION access.record_logout(p_account_id uuid)
 RETURNS void
@@ -199,7 +199,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.record_logout(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.record_logout(uuid) TO chat_stage, chat_demo_a, factory, qa_api;
+GRANT EXECUTE ON FUNCTION access.record_logout(uuid) TO chat_stage, chat_prod, factory, qa_api;
 
 CREATE FUNCTION access.account_status(p_account_id uuid)
 RETURNS TABLE (
@@ -230,7 +230,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION access.account_status(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION access.account_status(uuid) TO chat_stage, chat_demo_a, factory, qa_api, qa_runner;
+GRANT EXECUTE ON FUNCTION access.account_status(uuid) TO chat_stage, chat_prod, factory, qa_api, qa_runner;
 
 CREATE FUNCTION access.paid_operations_allowed()
 RETURNS boolean
@@ -245,7 +245,7 @@ END
 $$;
 REVOKE ALL ON FUNCTION access.paid_operations_allowed() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION access.paid_operations_allowed()
-  TO chat_stage, chat_demo_a, factory, qa_api, qa_runner, registry_admin;
+  TO chat_stage, chat_prod, factory, qa_api, qa_runner, registry_admin;
 
 CREATE FUNCTION access.admin_create(p_login text, p_display_name text, p_password_hash text)
 RETURNS uuid
@@ -354,7 +354,7 @@ RETURNS TABLE (
   state text,
   created_at timestamptz,
   last_login_chat_stage timestamptz,
-  last_login_chat_demo_a timestamptz,
+  last_login_chat_prod timestamptz,
   last_login_factory timestamptz,
   last_login_qa timestamptz
 )
@@ -367,7 +367,7 @@ BEGIN
   RETURN QUERY
     SELECT a.login, a.display_name, a.state, a.created_at,
       max(e.at) FILTER (WHERE e.app = 'chat' AND e.environment = 'stage'),
-      max(e.at) FILTER (WHERE e.app = 'chat' AND e.environment = 'demo-a'),
+      max(e.at) FILTER (WHERE e.app = 'chat' AND e.environment = 'prod'),
       max(e.at) FILTER (WHERE e.app = 'factory'),
       max(e.at) FILTER (WHERE e.app = 'qa')
     FROM access.accounts AS a

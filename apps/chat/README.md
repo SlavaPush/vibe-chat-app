@@ -96,7 +96,7 @@ UI-токены — CSS-переменные shadcn/ui в `src/index.css`: па�
    cp .env.example .env
    ```
 
-2. Подготовить PostgreSQL 17 и реестр доступа по инструкции `infra/local/README.md` в `vibe-studio`. Задать в `DATABASE_URL` подключение под ролью `chat_stage` или `chat_demo_a` к базе с реестром. Для среды `stage` нужна схема `chat_stage`, для `demo-a` нужна `chat_demo_a`. Задать случайное значение `QUOTA_SALT`.
+2. Подготовить PostgreSQL 17 и реестр доступа по инструкции `infra/local/README.md` в `vibe-studio`. Задать в `DATABASE_URL` подключение под ролью `chat_stage` или `chat_prod` к базе с реестром. Для среды `stage` нужна схема `chat_stage`, для `prod` нужна `chat_prod`. Задать случайное значение `QUOTA_SALT`.
 
 3. Запустить API на порту `8001`. Схема БД применяется при старте.
 

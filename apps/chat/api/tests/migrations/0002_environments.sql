@@ -2,7 +2,7 @@ REVOKE ALL ON SCHEMA environments FROM PUBLIC;
 GRANT USAGE ON SCHEMA environments TO factory, qa_api, qa_runner, registry_admin;
 
 CREATE TABLE environments.versions (
-  environment text NOT NULL CHECK (environment IN ('stage', 'demo-a')),
+  environment text NOT NULL CHECK (environment IN ('stage', 'prod')),
   version_no integer NOT NULL CHECK (version_no >= 1),
   url text NOT NULL CHECK (url ~ '\Ahttps://[a-z0-9.-]+(:[0-9]{1,5})?\Z'),
   commit_sha text NOT NULL CHECK (commit_sha ~ '\A[0-9a-f]{40}\Z'),
@@ -16,8 +16,7 @@ CREATE TABLE environments.versions (
   CHECK (
     source = 'admin' AND change = 'register' AND release_ref IS NULL
     OR source = 'factory' AND environment = 'stage' AND change IN ('release', 'rollback') AND release_ref IS NOT NULL
-  ),
-  CHECK (environment <> 'demo-a' OR base_sha IS NOT NULL)
+  )
 );
 
 CREATE FUNCTION environments.current()
@@ -67,13 +66,12 @@ DECLARE
   v_current environments.versions;
   v_version integer;
 BEGIN
-  IF p_environment IS NULL OR p_environment NOT IN ('stage', 'demo-a')
+  IF p_environment IS NULL OR p_environment NOT IN ('stage', 'prod')
     OR p_url IS NULL OR p_url !~ '\Ahttps://[a-z0-9.-]+(:[0-9]{1,5})?\Z'
     OR p_commit_sha IS NULL OR p_commit_sha !~ '\A[0-9a-f]{40}\Z'
     OR p_base_sha IS NOT NULL AND (p_base_sha !~ '\A[0-9a-f]{40}\Z' OR p_base_sha = p_commit_sha)
     OR c.app = 'admin' AND (
       p_change IS DISTINCT FROM 'register' OR p_release_ref IS NOT NULL
-      OR p_environment = 'demo-a' AND p_base_sha IS NULL
     )
     OR c.app = 'factory' AND (
       p_environment <> 'stage' OR p_change IS NULL OR p_change NOT IN ('release', 'rollback')
