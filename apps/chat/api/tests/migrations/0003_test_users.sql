@@ -6,7 +6,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
   PERFORM access.caller(ARRAY['qa_runner']);
-  IF p_environment IS NULL OR p_environment NOT IN ('stage', 'demo-a')
+  IF p_environment IS NULL OR p_environment NOT IN ('stage', 'prod')
     OR p_messages_allowed IS NULL OR p_messages_allowed NOT IN (0, 1)
     OR p_password_hash IS NULL
     OR p_password_hash !~ '\A\$scrypt\$ln=14,r=8,p=5\$[A-Za-z0-9+/]{21}[AQgw]\$[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]\Z'

@@ -70,9 +70,9 @@ describe('App', () => {
 
   it('показывает название среды рядом с версией', () => {
     const store = createChatStore(testState())
-    render(<App store={store} controller={fakeController()} version="v-test" environment="demo-a" />)
+    render(<App store={store} controller={fakeController()} version="v-test" environment="prod" />)
     const aside = screen.getByRole('navigation', { name: 'Диалоги' }).closest('aside')!
-    expect(within(aside).getByText('Версия: v-test · Среда: demo-a')).toBeInTheDocument()
+    expect(within(aside).getByText('Версия: v-test · Среда: prod')).toBeInTheDocument()
   })
 
   it('в шапке после входа есть кнопка «О приложении», открывающая раздел', async () => {
