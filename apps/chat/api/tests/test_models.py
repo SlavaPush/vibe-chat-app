@@ -7,7 +7,7 @@ EXPECTED_IDS = [
     "claude-sonnet-5-6",
     "gpt-6-luna",
     "gpt-6.2-sol",
-    "gpt-5.4-mini",
+    "gpt-6.1-terra",
     "gpt-image-2.6-flare",
 ]
 
@@ -25,11 +25,11 @@ def test_models_returns_catalog_without_secrets(monkeypatch):
     assert "sk-" not in response.text
     assert [item["id"] for item in items if item["kind"] == "image"] == ["gpt-image-2.6-flare"]
     assert [item["id"] for item in items if not item["selectable"]] == ["gpt-image-2.6-flare"]
-    mini = next(item for item in items if item["id"] == "gpt-5.4-mini")
-    assert mini == {
-        "id": "gpt-5.4-mini",
+    terra = next(item for item in items if item["id"] == "gpt-6.1-terra")
+    assert terra == {
+        "id": "gpt-6.1-terra",
         "provider": "openai",
-        "label": "GPT-5.4 mini",
+        "label": "GPT-6.1 Terra",
         "kind": "text",
         "selectable": True,
     }

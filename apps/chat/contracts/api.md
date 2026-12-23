@@ -187,10 +187,10 @@
 
 <!-- enum: TextModelId -->
 ```json
-["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"]
+["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra"]
 ```
 
-Снятые текстовые модели. В каталоге их нет. Они остаются в сохранённых сообщениях и заданиях. Запрос с таким идентификатором выполняет актуальная модель той же линейки: `claude-sonnet-5-6`, `gpt-6.2-sol` или `gpt-5.4-mini`. Поле `requested_model` сохраняет значение из запроса.
+Снятые текстовые модели. В каталоге их нет. Они остаются в сохранённых сообщениях и заданиях. Запрос с таким идентификатором выполняет модель, которая её заменила: `claude-sonnet-5-6`, `gpt-6.2-sol` или `gpt-6.1-terra` соответственно. Поле `requested_model` сохраняет значение из запроса.
 
 <!-- enum: RetiredTextModelId -->
 ```json
@@ -201,14 +201,14 @@
 
 <!-- enum: ModelId -->
 ```json
-["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-image-2.6-flare", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini", "gpt-image-2.5-flare"]
+["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-image-2.6-flare", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini", "gpt-image-2.5-flare"]
 ```
 
 Выбор модели в запросе: `auto` — модель и уровень усилий выбирает маршрутизация; идентификатор текстовой модели — явная модель; `image` — генерация изображения. Уровень усилий всегда выбирает сервер.
 
 <!-- enum: ModelChoice -->
 ```json
-["auto", "image", "claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini"]
+["auto", "image", "claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini"]
 ```
 
 Причина переключения модели: `intent_mismatch` — выбранная модель не подходит для намерения запроса; `provider_fallback` — основной провайдер отказал, ответ выполнен резервной моделью.
@@ -991,7 +991,7 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
 
 ### `GET /api/models`
 
-Каталог профилей моделей для селектора. Не требует сеанса. Не содержит ключей, адресов провайдеров и внутренних настроек. Профиль с `selectable: false` нельзя указать в `model` напрямую: генерация изображения выбирается значением `image`. Модель `gpt-5.4-mini` (GPT-5.4 mini, провайдер `openai`) — обычная выбираемая текстовая модель; её резервная модель при отказе провайдера — `claude-haiku-5-5`. Ответ `200`:
+Каталог профилей моделей для селектора. Не требует сеанса. Не содержит ключей, адресов провайдеров и внутренних настроек. Профиль с `selectable: false` нельзя указать в `model` напрямую: генерация изображения выбирается значением `image`. Модель `gpt-6.1-terra` (GPT-6.1 Terra, провайдер `openai`) — обычная выбираемая текстовая модель; её резервная модель при отказе провайдера — `claude-haiku-5-5`. Ответ `200`:
 
 <!-- example: ModelCatalog -->
 ```json
@@ -1026,9 +1026,9 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
       "selectable": true
     },
     {
-      "id": "gpt-5.4-mini",
+      "id": "gpt-6.1-terra",
       "provider": "openai",
-      "label": "GPT-5.4 mini",
+      "label": "GPT-6.1 Terra",
       "kind": "text",
       "selectable": true
     },

@@ -71,7 +71,7 @@ def test_explicit_model_keeps_user_choice_with_routed_effort(db):
 
 @pytest.mark.parametrize(
     ("retired", "current"),
-    [("claude-sonnet-5-5", "claude-sonnet-5-6"), ("gpt-6.1-sol", "gpt-6.2-sol"), ("gpt-5-mini", "gpt-5.4-mini")],
+    [("claude-sonnet-5-5", "claude-sonnet-5-6"), ("gpt-6.1-sol", "gpt-6.2-sol"), ("gpt-5-mini", "gpt-6.1-terra")],
 )
 def test_retired_model_request_uses_current_model(db, retired, current):
     with client_for(make_app(db)) as client:

@@ -6,7 +6,7 @@ PROVIDERS = {
     "claude-sonnet-5-6": "anthropic",
     "gpt-6-luna": "openai",
     "gpt-6.2-sol": "openai",
-    "gpt-5.4-mini": "openai",
+    "gpt-6.1-terra": "openai",
     IMAGE_MODEL: "openai",
     "omni-moderation-latest": "openai",
 }
@@ -15,19 +15,19 @@ MAX_OUTPUT_TOKENS = {
     "claude-sonnet-5-6": 128_000,
     "gpt-6-luna": 128_000,
     "gpt-6.2-sol": 128_000,
-    "gpt-5.4-mini": 128_000,
+    "gpt-6.1-terra": 128_000,
 }
 FALLBACK = {
     "claude-haiku-5-5": "gpt-6-luna",
     "gpt-6-luna": "claude-haiku-5-5",
     "claude-sonnet-5-6": "gpt-6.2-sol",
     "gpt-6.2-sol": "claude-sonnet-5-6",
-    "gpt-5.4-mini": "claude-haiku-5-5",
+    "gpt-6.1-terra": "claude-haiku-5-5",
 }
 RETIRED_MODELS = {
     "claude-sonnet-5-5": "claude-sonnet-5-6",
     "gpt-6.1-sol": "gpt-6.2-sol",
-    "gpt-5-mini": "gpt-5.4-mini",
+    "gpt-5-mini": "gpt-6.1-terra",
 }
 OUTPUT_TOKENS = {"low": 2048, "medium": 16000}
 CLASSIFIER_MODELS = ("claude-haiku-5-5", "gpt-6-luna")

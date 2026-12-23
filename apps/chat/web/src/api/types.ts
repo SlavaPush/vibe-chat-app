@@ -30,7 +30,7 @@ export type TextModelId =
   | 'claude-sonnet-5-6'
   | 'gpt-6-luna'
   | 'gpt-6.2-sol'
-  | 'gpt-5.4-mini'
+  | 'gpt-6.1-terra'
 export type RetiredTextModelId = 'claude-sonnet-5-5' | 'gpt-6.1-sol' | 'gpt-5-mini'
 export type ModelId = TextModelId | 'gpt-image-2.6-flare' | RetiredTextModelId | 'gpt-image-2.5-flare'
 export type ModelChoice = 'auto' | 'image' | TextModelId | RetiredTextModelId

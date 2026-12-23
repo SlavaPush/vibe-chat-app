@@ -45,7 +45,7 @@ export const fixtures = {
       { id: 'claude-sonnet-5-6', provider: 'anthropic', label: 'Claude Sonnet 5.6', kind: 'text', selectable: true },
       { id: 'gpt-6-luna', provider: 'openai', label: 'GPT-6 Luna', kind: 'text', selectable: true },
       { id: 'gpt-6.2-sol', provider: 'openai', label: 'GPT-6.2 Sol', kind: 'text', selectable: true },
-      { id: 'gpt-5.4-mini', provider: 'openai', label: 'GPT-5.4 mini', kind: 'text', selectable: true },
+      { id: 'gpt-6.1-terra', provider: 'openai', label: 'GPT-6.1 Terra', kind: 'text', selectable: true },
       { id: 'gpt-image-2.6-flare', provider: 'openai', label: 'GPT Image 2.6 Flare', kind: 'image', selectable: false },
     ],
   },

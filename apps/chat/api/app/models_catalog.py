@@ -25,7 +25,7 @@ MODEL_CATALOG = ModelCatalog(
             id="gpt-6.2-sol", provider="openai", label="GPT-6.2 Sol", kind="text", selectable=True
         ),
         ModelProfile(
-            id="gpt-5.4-mini", provider="openai", label="GPT-5.4 mini", kind="text", selectable=True
+            id="gpt-6.1-terra", provider="openai", label="GPT-6.1 Terra", kind="text", selectable=True
         ),
         ModelProfile(
             id="gpt-image-2.6-flare",
