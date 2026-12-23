@@ -110,7 +110,7 @@ def test_parallel_test_sessions_accept_one_text_only(db, image):
     assert providers.count("image") == 0
 
 
-@pytest.mark.parametrize("model", ["auto", "gpt-5-mini"])
+@pytest.mark.parametrize("model", ["auto", "gpt-6.1-terra"])
 def test_classifier_image_consumes_test_message_without_generation(db, model):
     providers = FakeProviders()
     _, username, _ = create_test_account(1)

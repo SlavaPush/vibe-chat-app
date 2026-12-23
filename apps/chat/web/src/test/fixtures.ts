@@ -84,8 +84,8 @@ export function switchedRunEvents(runId: string): RunEvent[] {
     kind: role === 'system' ? 'model_switched' : null,
     text,
     run_id: runId,
-    effective_model: role === 'assistant' ? 'gpt-6.1-sol' : null,
-    effort: role === 'assistant' ? 'high' : null,
+    effective_model: role === 'assistant' ? 'gpt-6.2-sol' : null,
+    effort: role === 'assistant' ? 'medium' : null,
     asset: null,
     created_at: '2026-10-23T18:00:05Z',
   })
@@ -100,11 +100,11 @@ export function switchedRunEvents(runId: string): RunEvent[] {
       type: 'model_switched',
       payload: {
         requested_model: 'claude-haiku-5-5',
-        effective_model: 'gpt-6.1-sol',
+        effective_model: 'gpt-6.2-sol',
         switch_reason: 'provider_fallback',
         message: message(
           'system',
-          'Запрос выполнен моделью gpt-6.1-sol, потому что основной провайдер временно недоступен.',
+          'Запрос выполнен моделью gpt-6.2-sol, потому что основной провайдер временно недоступен.',
         ),
       },
     },

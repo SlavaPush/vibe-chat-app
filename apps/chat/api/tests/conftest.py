@@ -239,7 +239,7 @@ class FakeProviders:
         return TextResult(Usage(200, 50), behavior == "truncated")
 
     async def generate_image(self, prompt: str, quality: str):
-        self.calls.append(("image", "gpt-image-2.5-flare"))
+        self.calls.append(("image", "gpt-image-2.6-flare"))
         await self._behavior("image")
         return PNG, Usage(20, 4000)
 

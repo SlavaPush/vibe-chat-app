@@ -102,7 +102,7 @@ export function initialChatState(): ChatState {
   }
 }
 
-const isTextModel = (id: ModelId): id is TextModelId => id !== 'gpt-image-2.5-flare'
+const isTextModel = (id: ModelId): id is TextModelId => id !== 'gpt-image-2.6-flare'
 
 export function textModelOptions(models: ModelProfile[]): { value: TextModelId; label: string }[] {
   return models.flatMap((model) =>

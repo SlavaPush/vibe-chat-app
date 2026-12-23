@@ -5,6 +5,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
+import pytest
 from conftest import ORIGIN, FakeProviders, FakeStorage, client_for, login, make_app, seed_run, seeded_user, sql
 from fastapi.testclient import TestClient
 
@@ -57,15 +58,41 @@ def test_simple_and_complex_requests_use_different_models_and_effort(db):
         simple = user.ask("Привет")
         complex_run = user.ask("Сложный анализ архитектуры")
         assert main_attempts(db, simple["id"]) == [("claude-haiku-5-5", "low", "succeeded")]
-        assert main_attempts(db, complex_run["id"]) == [("claude-sonnet-5-5", "high", "succeeded")]
+        assert main_attempts(db, complex_run["id"]) == [("claude-sonnet-5-6", "medium", "succeeded")]
 
 
 def test_explicit_model_keeps_user_choice_with_routed_effort(db):
     with client_for(make_app(db)) as client:
         user = login(client)
-        run = user.ask("Сложный вопрос", model="gpt-6.1-sol")
-        assert run["requested_model"] == "gpt-6.1-sol"
-        assert main_attempts(db, run["id"]) == [("gpt-6.1-sol", "high", "succeeded")]
+        run = user.ask("Сложный вопрос", model="gpt-6.2-sol")
+        assert run["requested_model"] == "gpt-6.2-sol"
+        assert main_attempts(db, run["id"]) == [("gpt-6.2-sol", "medium", "succeeded")]
+
+
+@pytest.mark.parametrize(
+    ("retired", "current"),
+    [("claude-sonnet-5-5", "claude-sonnet-5-6"), ("gpt-6.1-sol", "gpt-6.2-sol"), ("gpt-5-mini", "gpt-6.1-terra")],
+)
+def test_retired_model_request_uses_current_model(db, retired, current):
+    with client_for(make_app(db)) as client:
+        run = login(client).ask("Сложный вопрос", model=retired)
+        assert run["requested_model"] == retired
+        assert run["effective_model"] == current
+        assert run["switch_reason"] is None
+
+
+@pytest.mark.parametrize(
+    ("requested", "effective", "effort"),
+    [("gpt-5-mini", "claude-sonnet-5-5", "high"), ("gpt-6.1-sol", "gpt-image-2.5-flare", "unsupported")],
+)
+def test_history_with_retired_models_is_readable(db, requested, effective, effort):
+    ids = seed_run(db, status="completed", requested_model=requested, target=(effective, effort), assistant_text="Ответ")
+    with client_for(make_app(db)) as client:
+        user = seeded_user(client, ids)
+        response = user.get(f"/api/conversations/{ids['conversation']}/messages")
+        assert response.status_code == 200
+        assert response.json()["runs"][0]["requested_model"] == requested
+        assert response.json()["items"][-1]["effective_model"] == effective
 
 
 def test_image_request_with_text_model_switches_and_stores_system_message(db):
@@ -73,10 +100,10 @@ def test_image_request_with_text_model_switches_and_stores_system_message(db):
     with client_for(make_app(db, providers, storage)) as client:
         user = login(client)
         conversation_id = user.conversation()
-        run = user.ask("Нарисуй кота в скафандре", model="claude-sonnet-5-5", conversation_id=conversation_id)
+        run = user.ask("Нарисуй кота в скафандре", model="claude-sonnet-5-6", conversation_id=conversation_id)
         assert run["status"] == "completed"
         assert run["switch_reason"] == "intent_mismatch"
-        assert run["effective_model"] == "gpt-image-2.5-flare"
+        assert run["effective_model"] == "gpt-image-2.6-flare"
         assert run["effort"] == "unsupported"
         assert event_types(user.events(run["id"])) == [
             "accepted",
@@ -90,7 +117,7 @@ def test_image_request_with_text_model_switches_and_stores_system_message(db):
         system = [item for item in items if item["role"] == "system"]
         assert [item["kind"] for item in system] == ["model_switched"]
         assert system[0]["text"] == (
-            "Запрос выполнен моделью gpt-image-2.5-flare, потому что выбранная модель не генерирует изображения."
+            "Запрос выполнен моделью gpt-image-2.6-flare, потому что выбранная модель не генерирует изображения."
         )
         answer = items[-1]
         assert answer["asset"]["mime_type"] == "image/png"

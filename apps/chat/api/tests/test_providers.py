@@ -91,14 +91,14 @@ def test_anthropic_base_url_is_read_only_from_env_file(monkeypatch, tmp_path):
 
 def test_anthropic_stream_sends_effort_and_returns_usage():
     providers, recorder = providers_with(stream_response(ANTHROPIC_STREAM))
-    chunks, result = collect(providers, Target("claude-sonnet-5-5", "high"))
+    chunks, result = collect(providers, Target("claude-sonnet-5-6", "medium"))
     assert chunks == ["При", "вет"]
     assert (result.usage.input_tokens, result.usage.output_tokens) == (12, 5)
     assert result.truncated is False
     body = recorder.body()
-    assert body["output_config"] == {"effort": "high"}
+    assert body["output_config"] == {"effort": "medium"}
     assert body["max_tokens"] == 16000
-    assert body["model"] == "claude-sonnet-5-5"
+    assert body["model"] == "claude-sonnet-5-6"
     assert body["stream"] is True
 
 
@@ -143,14 +143,14 @@ def test_openai_stream_sends_reasoning_effort_and_returns_usage():
     assert result.truncated is False
     body = recorder.body()
     assert body["reasoning"] == {"effort": "medium"}
-    assert body["max_output_tokens"] == 8192
+    assert body["max_output_tokens"] == 16000
     assert body["instructions"] == "system"
 
 
 def test_openai_stream_without_completion_is_unknown():
     providers, _ = providers_with(stream_response(OPENAI_STREAM[:1]))
     with pytest.raises(retry.StreamInterrupted):
-        collect(providers, Target("gpt-6.1-sol", "high"))
+        collect(providers, Target("gpt-6.2-sol", "medium"))
 
 
 @pytest.mark.parametrize("deltas", [0, 1])

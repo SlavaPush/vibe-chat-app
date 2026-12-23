@@ -31,7 +31,7 @@ test("изображение в ответе ассистента можно с�
         kind: null,
         text: "",
         run_id: runId,
-        effective_model: "gpt-image-2.5-flare",
+        effective_model: "gpt-image-2.6-flare",
         effort: "unsupported",
         asset: { id: assetId, mime_type: "image/png", width: 1, height: 1 },
         created_at: "2026-10-23T18:30:12Z",

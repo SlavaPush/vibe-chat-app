@@ -12,9 +12,9 @@ MODEL_CATALOG = ModelCatalog(
             selectable=True,
         ),
         ModelProfile(
-            id="claude-sonnet-5-5",
+            id="claude-sonnet-5-6",
             provider="anthropic",
-            label="Claude Sonnet 5.5",
+            label="Claude Sonnet 5.6",
             kind="text",
             selectable=True,
         ),
@@ -22,15 +22,15 @@ MODEL_CATALOG = ModelCatalog(
             id="gpt-6-luna", provider="openai", label="GPT-6 Luna", kind="text", selectable=True
         ),
         ModelProfile(
-            id="gpt-6.1-sol", provider="openai", label="GPT-6.1 Sol", kind="text", selectable=True
+            id="gpt-6.2-sol", provider="openai", label="GPT-6.2 Sol", kind="text", selectable=True
         ),
         ModelProfile(
-            id="gpt-5-mini", provider="openai", label="GPT-5 mini", kind="text", selectable=True
+            id="gpt-6.1-terra", provider="openai", label="GPT-6.1 Terra", kind="text", selectable=True
         ),
         ModelProfile(
-            id="gpt-image-2.5-flare",
+            id="gpt-image-2.6-flare",
             provider="openai",
-            label="GPT Image 2.5 Flare",
+            label="GPT Image 2.6 Flare",
             kind="image",
             selectable=False,
         ),

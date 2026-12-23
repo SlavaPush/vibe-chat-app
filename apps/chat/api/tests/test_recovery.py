@@ -38,10 +38,10 @@ def test_generated_image_is_uploaded_without_new_generation(db):
     ids = seed_run(
         db,
         labels=IMAGE,
-        target=("gpt-image-2.5-flare", "unsupported"),
+        target=("gpt-image-2.6-flare", "unsupported"),
         assistant_text="",
         pending_image=True,
-        attempts=[MODERATION_OK, CLASSIFIER_OK, ("main", "gpt-image-2.5-flare", "succeeded", None)],
+        attempts=[MODERATION_OK, CLASSIFIER_OK, ("main", "gpt-image-2.6-flare", "succeeded", None)],
         events=["accepted", "checks_passed", "model_selected"],
     )
     storage = FakeStorage()

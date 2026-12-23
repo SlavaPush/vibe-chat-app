@@ -512,7 +512,7 @@ function queueItem(text: string, conversationId = CONVERSATION_ID): QueuedMessag
     id: `item-${text}`,
     conversationId,
     text,
-    model: 'claude-sonnet-5-5',
+    model: 'claude-sonnet-5-6',
     idempotencyKey: `key-${text}`,
     createdAt: '2026-10-24T05:00:00Z',
   }
@@ -719,11 +719,11 @@ describe('очередь сообщений', () => {
     const { store, controller, sources } = setup(fakeApi({ createRun }))
     await controller.start()
     await controller.send('Первый')
-    store.selectModel('claude-sonnet-5-5')
+    store.selectModel('claude-sonnet-5-6')
     await controller.send('Второй')
     store.selectModel('image')
     const [queued] = store.getState().queue
-    expect(queued.model).toBe('claude-sonnet-5-5')
+    expect(queued.model).toBe('claude-sonnet-5-6')
 
     createRun.mockRejectedValueOnce(error(500, 'internal_error'))
     emit(sources, 'run-1', 'completed')
@@ -735,8 +735,8 @@ describe('очередь сообщений', () => {
     await flush()
     const bodies = createRun.mock.calls.slice(1).map(([, body]) => body)
     expect(bodies).toEqual([
-      { text: 'Второй', model: 'claude-sonnet-5-5', idempotency_key: queued.idempotencyKey },
-      { text: 'Второй', model: 'claude-sonnet-5-5', idempotency_key: queued.idempotencyKey },
+      { text: 'Второй', model: 'claude-sonnet-5-6', idempotency_key: queued.idempotencyKey },
+      { text: 'Второй', model: 'claude-sonnet-5-6', idempotency_key: queued.idempotencyKey },
     ])
     expect(store.getState().queue).toEqual([])
     expect(store.getState().queuePause).toBeNull()
@@ -887,7 +887,7 @@ describe('очередь сообщений', () => {
       await flush()
       expect(createRun).toHaveBeenCalledWith(CONVERSATION_ID, {
         text: 'Сохранённый',
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         idempotency_key: 'key-Сохранённый',
       })
     },
@@ -920,7 +920,7 @@ describe('очередь сообщений', () => {
     await flush()
     expect(createRun).toHaveBeenCalledWith(other.id, {
       text: 'Во втором',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       idempotency_key: 'key-Во втором',
     })
     expect(store.getState().queue).toEqual([])
@@ -968,7 +968,7 @@ describe('очередь сообщений', () => {
     )
     await controller.start()
     const first = controller.send('Первый')
-    store.selectModel('claude-sonnet-5-5')
+    store.selectModel('claude-sonnet-5-6')
     const second = controller.send('Второй')
     store.selectModel('image')
     const third = controller.send('Третий')
@@ -985,7 +985,7 @@ describe('очередь сообщений', () => {
       [CONVERSATION_ID, 'Первый', 'auto'],
     ])
     expect(store.getState().queue.map((item) => [item.conversationId, item.text, item.model])).toEqual([
-      [CONVERSATION_ID, 'Второй', 'claude-sonnet-5-5'],
+      [CONVERSATION_ID, 'Второй', 'claude-sonnet-5-6'],
       [CONVERSATION_ID, 'Третий', 'image'],
     ])
     expect(store.getState().messages[CONVERSATION_ID].map((message) => message.id)).toEqual(['run-1-user'])
@@ -1139,7 +1139,7 @@ describe('выбор модели после обновления вкладки
   it.each(['каталог', 'сеанс'])(
     'после обновления в том же сеансе выбрана та же модель, если первым ответил %s',
     async (first) => {
-      await choose('claude-sonnet-5-5')
+      await choose('claude-sonnet-5-6')
       const models = deferred<ModelCatalog>()
       const me = deferred<Session>()
       const reload = setup(catalogApi({ models: () => models.promise, me: () => me.promise }))
@@ -1156,9 +1156,9 @@ describe('выбор модели после обновления вкладки
         models.resolve(catalog)
         await flush()
       }
-      expect(reload.store.getState().selectedModel).toBe('claude-sonnet-5-5')
+      expect(reload.store.getState().selectedModel).toBe('claude-sonnet-5-6')
       expect(JSON.parse(window.sessionStorage.getItem(modelKey(session.user_id))!)).toEqual({
-        model: 'claude-sonnet-5-5',
+        model: 'claude-sonnet-5-6',
         ...origin,
       })
     },
@@ -1186,13 +1186,13 @@ describe('выбор модели после обновления вкладки
   })
 
   it.each([
-    ['нет в каталоге', { items: catalog.items.filter((model) => model.id !== 'claude-sonnet-5-5') }],
+    ['нет в каталоге', { items: catalog.items.filter((model) => model.id !== 'claude-sonnet-5-6') }],
     [
       'нельзя выбрать',
-      { items: catalog.items.map((model) => (model.id === 'claude-sonnet-5-5' ? { ...model, selectable: false } : model)) },
+      { items: catalog.items.map((model) => (model.id === 'claude-sonnet-5-6' ? { ...model, selectable: false } : model)) },
     ],
   ])('если модели %s, выбрано «Авто» и выбор не возвращается при следующем обновлении', async (_, changed) => {
-    await choose('claude-sonnet-5-5')
+    await choose('claude-sonnet-5-6')
     const createRun = runFactory()
     const reload = setup(catalogApi({ models: vi.fn().mockResolvedValue(changed), createRun }))
     await reload.controller.start()
@@ -1378,7 +1378,7 @@ describe('выбор модели после обновления вкладки
     expect(store.getState().selectedModel).toBe('claude-haiku-5-5')
     const queued = store.getState().queue
     expect(queued.map((item) => [item.text, item.model])).toEqual([
-      ['Из очереди', 'claude-sonnet-5-5'],
+      ['Из очереди', 'claude-sonnet-5-6'],
       ['Во время загрузки каталога', 'auto'],
     ])
     expect(createRun).not.toHaveBeenCalled()

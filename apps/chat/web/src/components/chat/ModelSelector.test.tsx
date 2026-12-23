@@ -57,7 +57,7 @@ describe('ModelSelector', () => {
       'Генерация изображения',
     ])
     expect(screen.queryByRole('option', { name: 'Скрытая модель' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'GPT Image 2.5 Flare' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'GPT Image 2.6 Flare' })).not.toBeInTheDocument()
   })
 
   it('поле выбора и пункты списка имеют сплошное кольцо фокуса', async () => {
