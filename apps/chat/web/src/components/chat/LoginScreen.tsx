@@ -80,13 +80,6 @@ export function LoginScreen({ onSubmit }: LoginScreenProps) {
               Войти
             </Button>
           </form>
-          <section aria-labelledby="access-info-title" className="mt-6 flex flex-col gap-2 text-sm text-muted-foreground">
-            <h2 id="access-info-title" className="font-medium text-foreground">
-              Как работает доступ
-            </h2>
-            <p>При повторном входе вы увидите свои диалоги на любом устройстве.</p>
-            <p>Сеанс действует семь дней. Выход завершает сеанс только в этом браузере.</p>
-          </section>
         </CardContent>
       </Card>
     </main>

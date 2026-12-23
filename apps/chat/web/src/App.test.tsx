@@ -898,14 +898,15 @@ describe('App', () => {
     expect(signIn).toHaveBeenCalledWith({ login, password: password + ' ' })
   })
 
-  it('экран входа объясняет доступ к диалогам и срок сеанса', () => {
+  it('экран входа не показывает блок «Как работает доступ» и его пояснения', () => {
     const store = createChatStore({ ...testState(), session: null })
-    render(<App store={store} controller={fakeController()} />)
-    const info = screen.getByRole('region', { name: 'Как работает доступ' })
-    expect(info).toBeVisible()
-    expect(info).toHaveTextContent('свои диалоги на любом устройстве')
-    expect(info).toHaveTextContent('Сеанс действует семь дней.')
-    expect(info).toHaveTextContent('только в этом браузере')
+    const { container } = render(<App store={store} controller={fakeController()} />)
+    expect(screen.getByRole('heading', { name: 'Вход в vibe-chat' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Как работает доступ' })).not.toBeInTheDocument()
+    expect(container).not.toHaveTextContent('Как работает доступ')
+    expect(container).not.toHaveTextContent('При повторном входе вы увидите свои диалоги на любом устройстве.')
+    expect(container).not.toHaveTextContent('Сеанс действует семь дней.')
+    expect(container).not.toHaveTextContent('Выход завершает сеанс только в этом браузере.')
   })
 
   const editableFields = (container: HTMLElement) =>
