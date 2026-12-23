@@ -152,7 +152,7 @@ def check_image(client: openai.OpenAI, out_dir: Path) -> bool:
     try:
         response, seconds = timed(
             lambda: client.images.generate(
-                model="gpt-image-2.5-flare",
+                model="gpt-image-2.6-flare",
                 prompt="Минималистичная иконка чата на нейтральном фоне",
                 size="1024x1024",
                 quality="low",
@@ -160,12 +160,12 @@ def check_image(client: openai.OpenAI, out_dir: Path) -> bool:
             )
         )
     except (openai.APIError, openai.APIConnectionError) as error:
-        report(provider="openai", model="gpt-image-2.5-flare", ok=False, **describe_error(error))
+        report(provider="openai", model="gpt-image-2.6-flare", ok=False, **describe_error(error))
         return False
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / "smoke-image.png"
     target.write_bytes(base64.b64decode(response.data[0].b64_json))
-    report(provider="openai", model="gpt-image-2.5-flare", ok=True, seconds=seconds, bytes=target.stat().st_size, file=str(target))
+    report(provider="openai", model="gpt-image-2.6-flare", ok=True, seconds=seconds, bytes=target.stat().st_size, file=str(target))
     return True
 
 
@@ -188,7 +188,7 @@ def main() -> int:
             max_retries=0,
         )
         results.append(check_anthropic(client, "claude-haiku-5-5", "low"))
-        results.append(check_anthropic(client, "claude-sonnet-5-5", "high"))
+        results.append(check_anthropic(client, "claude-sonnet-5-6", "medium"))
     else:
         skipped.append("anthropic")
         report(provider="anthropic", ok=None, skipped="ANTHROPIC_API_KEY не задан")
@@ -196,7 +196,7 @@ def main() -> int:
     if openai_key:
         client = openai.OpenAI(api_key=openai_key, base_url=env.get("OPENAI_BASE_URL"), max_retries=0)
         results.append(check_openai_text(client, "gpt-6-luna", "low"))
-        results.append(check_openai_text(client, "gpt-6.1-sol", "medium"))
+        results.append(check_openai_text(client, "gpt-6.2-sol", "medium"))
         results.append(check_moderation(client))
         if args.image:
             results.append(check_image(client, Path(args.out)))

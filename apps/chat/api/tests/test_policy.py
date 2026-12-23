@@ -96,11 +96,12 @@ def test_classifier_input_keeps_last_messages():
 def test_route_table():
     assert route("auto", "chat", "trivial").targets[0].model == "claude-haiku-5-5"
     assert route("auto", "chat", "standard").targets[0].effort == "medium"
-    assert route("auto", "code", "trivial").targets[0].effort == "high"
-    assert [target.model for target in route("auto", "chat", "complex").targets] == ["claude-sonnet-5-5", "gpt-6.1-sol"]
+    assert route("auto", "code", "trivial").targets[0].effort == "medium"
+    assert route("auto", "chat", "complex").targets[0].effort == "medium"
+    assert [target.model for target in route("auto", "chat", "complex").targets] == ["claude-sonnet-5-6", "gpt-6.2-sol"]
     assert [target.model for target in route("gpt-6-luna", "chat", "trivial").targets] == ["gpt-6-luna", "claude-haiku-5-5"]
     image = route("claude-haiku-5-5", "image", "standard")
-    assert [target.model for target in image.targets] == ["gpt-image-2.5-flare"]
+    assert [target.model for target in image.targets] == ["gpt-image-2.6-flare"]
     assert image.switch_reason == "intent_mismatch"
     assert route("image", "image", "trivial").switch_reason is None
     assert route("auto", "chat", "trivial").targets[0].max_output_tokens == 2048

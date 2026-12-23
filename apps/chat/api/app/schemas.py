@@ -33,9 +33,10 @@ Risk = Literal["none", "illegal", "internal_probe"]
 Effort = Literal["low", "medium", "high", "unsupported"]
 Provider = Literal["anthropic", "openai"]
 ModelKind = Literal["text", "image"]
-TextModelId = Literal["claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-luna", "gpt-6.1-sol", "gpt-5-mini"]
-ModelId = Literal[TextModelId, "gpt-image-2.5-flare"]
-ModelChoice = Literal["auto", "image", TextModelId]
+TextModelId = Literal["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"]
+RetiredTextModelId = Literal["claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini"]
+ModelId = Literal[TextModelId, "gpt-image-2.6-flare", RetiredTextModelId, "gpt-image-2.5-flare"]
+ModelChoice = Literal["auto", "image", TextModelId, RetiredTextModelId]
 SwitchReason = Literal["intent_mismatch", "provider_fallback"]
 RunStatus = Literal[
     "queued", "running", "completed", "refused", "check_unavailable", "failed", "cancelled"

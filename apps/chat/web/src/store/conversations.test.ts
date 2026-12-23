@@ -35,7 +35,7 @@ describe('начальное состояние', () => {
 describe('восстановление выбора модели', () => {
   const session = testState().session!
   const catalog = testState().models
-  const sonnet = 'claude-sonnet-5-5'
+  const sonnet = 'claude-sonnet-5-6'
   const hidden = catalog.map((model) => (model.id === sonnet ? { ...model, selectable: false } : model))
 
   it('сохранённая модель выбирается после загрузки каталога при любом порядке ответов', () => {
@@ -55,7 +55,7 @@ describe('восстановление выбора модели', () => {
     ['модели нет в каталоге', catalog.filter((model) => model.id !== sonnet), sonnet],
     ['модель недоступна для выбора', hidden, sonnet],
     ['каталог пуст', [], sonnet],
-    ['сохранена модель изображений', catalog, 'gpt-image-2.5-flare'],
+    ['сохранена модель изображений', catalog, 'gpt-image-2.6-flare'],
     ['сохранено неизвестное значение', catalog, 'gpt-404'],
   ])('%s: после успешной загрузки каталога выбрано «Авто» при любом порядке ответов', (_, models, model) => {
     const later = createChatStore()

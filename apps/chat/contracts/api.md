@@ -183,23 +183,32 @@
 ["text", "image"]
 ```
 
-Идентификаторы текстовых моделей и всех моделей каталога:
+Идентификаторы текстовых моделей каталога:
 
 <!-- enum: TextModelId -->
 ```json
-["claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-luna", "gpt-6.1-sol", "gpt-5-mini"]
+["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini"]
 ```
+
+Снятые текстовые модели. В каталоге их нет. Они остаются в сохранённых сообщениях и заданиях. Запрос с таким идентификатором выполняет актуальная модель той же линейки: `claude-sonnet-5-6`, `gpt-6.2-sol` или `gpt-5.4-mini`. Поле `requested_model` сохраняет значение из запроса.
+
+<!-- enum: RetiredTextModelId -->
+```json
+["claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini"]
+```
+
+Все идентификаторы моделей в ответах, включая снятую модель изображений `gpt-image-2.5-flare`:
 
 <!-- enum: ModelId -->
 ```json
-["claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-luna", "gpt-6.1-sol", "gpt-5-mini", "gpt-image-2.5-flare"]
+["claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-image-2.6-flare", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini", "gpt-image-2.5-flare"]
 ```
 
 Выбор модели в запросе: `auto` — модель и уровень усилий выбирает маршрутизация; идентификатор текстовой модели — явная модель; `image` — генерация изображения. Уровень усилий всегда выбирает сервер.
 
 <!-- enum: ModelChoice -->
 ```json
-["auto", "image", "claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-luna", "gpt-6.1-sol", "gpt-5-mini"]
+["auto", "image", "claude-haiku-5-5", "claude-sonnet-5-6", "gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-5-mini"]
 ```
 
 Причина переключения модели: `intent_mismatch` — выбранная модель не подходит для намерения запроса; `provider_fallback` — основной провайдер отказал, ответ выполнен резервной моделью.
@@ -229,7 +238,7 @@
   "kind": null,
   "text": "",
   "run_id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
-  "effective_model": "gpt-image-2.5-flare",
+  "effective_model": "gpt-image-2.6-flare",
   "effort": "unsupported",
   "asset": {
     "id": "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
@@ -271,8 +280,8 @@
   "id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
   "conversation_id": "5f0e8a52-3c1d-4b7e-9a10-6c2d4e8f1a37",
   "status": "completed",
-  "requested_model": "claude-sonnet-5-5",
-  "effective_model": "gpt-image-2.5-flare",
+  "requested_model": "claude-sonnet-5-6",
+  "effective_model": "gpt-image-2.6-flare",
   "effort": "unsupported",
   "intent": "image",
   "complexity": "standard",
@@ -508,7 +517,7 @@ Set-Cookie: __Host-vc_session=<токен>; HttpOnly; Max-Age=604800; Path=/; Sa
       "conversation_id": "5f0e8a52-3c1d-4b7e-9a10-6c2d4e8f1a37",
       "role": "system",
       "kind": "model_switched",
-      "text": "Запрос выполнен моделью gpt-image-2.5-flare, потому что выбранная модель не генерирует изображения.",
+      "text": "Запрос выполнен моделью gpt-image-2.6-flare, потому что выбранная модель не генерирует изображения.",
       "run_id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
       "effective_model": null,
       "effort": null,
@@ -522,7 +531,7 @@ Set-Cookie: __Host-vc_session=<токен>; HttpOnly; Max-Age=604800; Path=/; Sa
       "kind": null,
       "text": "",
       "run_id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
-      "effective_model": "gpt-image-2.5-flare",
+      "effective_model": "gpt-image-2.6-flare",
       "effort": "unsupported",
       "asset": {
         "id": "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
@@ -539,8 +548,8 @@ Set-Cookie: __Host-vc_session=<токен>; HttpOnly; Max-Age=604800; Path=/; Sa
       "id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
       "conversation_id": "5f0e8a52-3c1d-4b7e-9a10-6c2d4e8f1a37",
       "status": "completed",
-      "requested_model": "claude-sonnet-5-5",
-      "effective_model": "gpt-image-2.5-flare",
+      "requested_model": "claude-sonnet-5-6",
+      "effective_model": "gpt-image-2.6-flare",
       "effort": "unsupported",
       "intent": "image",
       "complexity": "standard",
@@ -574,7 +583,7 @@ Set-Cookie: __Host-vc_session=<токен>; HttpOnly; Max-Age=604800; Path=/; Sa
 ```json
 {
   "text": "Нарисуй кота в скафандре",
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "idempotency_key": "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d"
 }
 ```
@@ -587,7 +596,7 @@ Set-Cookie: __Host-vc_session=<токен>; HttpOnly; Max-Age=604800; Path=/; Sa
   "id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
   "conversation_id": "5f0e8a52-3c1d-4b7e-9a10-6c2d4e8f1a37",
   "status": "queued",
-  "requested_model": "claude-sonnet-5-5",
+  "requested_model": "claude-sonnet-5-6",
   "effective_model": null,
   "effort": null,
   "intent": null,
@@ -744,7 +753,7 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
   "timestamp": "2026-10-23T18:30:00Z",
   "payload": {
     "user_message_id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-    "requested_model": "claude-sonnet-5-5"
+    "requested_model": "claude-sonnet-5-6"
   }
 }
 ```
@@ -774,15 +783,15 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
   "type": "model_switched",
   "timestamp": "2026-10-23T18:30:02Z",
   "payload": {
-    "requested_model": "claude-sonnet-5-5",
-    "effective_model": "gpt-image-2.5-flare",
+    "requested_model": "claude-sonnet-5-6",
+    "effective_model": "gpt-image-2.6-flare",
     "switch_reason": "intent_mismatch",
     "message": {
       "id": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
       "conversation_id": "5f0e8a52-3c1d-4b7e-9a10-6c2d4e8f1a37",
       "role": "system",
       "kind": "model_switched",
-      "text": "Запрос выполнен моделью gpt-image-2.5-flare, потому что выбранная модель не генерирует изображения.",
+      "text": "Запрос выполнен моделью gpt-image-2.6-flare, потому что выбранная модель не генерирует изображения.",
       "run_id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
       "effective_model": null,
       "effort": null,
@@ -804,7 +813,7 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
   "payload": {
     "assistant_message_id": "3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b",
     "provider": "openai",
-    "effective_model": "gpt-image-2.5-flare",
+    "effective_model": "gpt-image-2.6-flare",
     "effort": "unsupported"
   }
 }
@@ -846,7 +855,7 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
       "kind": null,
       "text": "",
       "run_id": "0b8d6f24-7a3e-4c91-b2d5-8e6f1a3c9d47",
-      "effective_model": "gpt-image-2.5-flare",
+      "effective_model": "gpt-image-2.6-flare",
       "effort": "unsupported",
       "asset": {
         "id": "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
@@ -982,7 +991,7 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
 
 ### `GET /api/models`
 
-Каталог профилей моделей для селектора. Не требует сеанса. Не содержит ключей, адресов провайдеров и внутренних настроек. Профиль с `selectable: false` нельзя указать в `model` напрямую: генерация изображения выбирается значением `image`. Модель `gpt-5-mini` (GPT-5 mini, провайдер `openai`) — обычная выбираемая текстовая модель; её резервная модель при отказе провайдера — `claude-haiku-5-5`. Ответ `200`:
+Каталог профилей моделей для селектора. Не требует сеанса. Не содержит ключей, адресов провайдеров и внутренних настроек. Профиль с `selectable: false` нельзя указать в `model` напрямую: генерация изображения выбирается значением `image`. Модель `gpt-5.4-mini` (GPT-5.4 mini, провайдер `openai`) — обычная выбираемая текстовая модель; её резервная модель при отказе провайдера — `claude-haiku-5-5`. Ответ `200`:
 
 <!-- example: ModelCatalog -->
 ```json
@@ -996,9 +1005,9 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
       "selectable": true
     },
     {
-      "id": "claude-sonnet-5-5",
+      "id": "claude-sonnet-5-6",
       "provider": "anthropic",
-      "label": "Claude Sonnet 5.5",
+      "label": "Claude Sonnet 5.6",
       "kind": "text",
       "selectable": true
     },
@@ -1010,23 +1019,23 @@ data: {"event_id":"e3", "run_id":"0b8d…", "seq":3, "type":"model_switched", ..
       "selectable": true
     },
     {
-      "id": "gpt-6.1-sol",
+      "id": "gpt-6.2-sol",
       "provider": "openai",
-      "label": "GPT-6.1 Sol",
+      "label": "GPT-6.2 Sol",
       "kind": "text",
       "selectable": true
     },
     {
-      "id": "gpt-5-mini",
+      "id": "gpt-5.4-mini",
       "provider": "openai",
-      "label": "GPT-5 mini",
+      "label": "GPT-5.4 mini",
       "kind": "text",
       "selectable": true
     },
     {
-      "id": "gpt-image-2.5-flare",
+      "id": "gpt-image-2.6-flare",
       "provider": "openai",
-      "label": "GPT Image 2.5 Flare",
+      "label": "GPT Image 2.6 Flare",
       "kind": "image",
       "selectable": false
     }

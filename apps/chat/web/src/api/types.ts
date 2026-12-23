@@ -27,12 +27,13 @@ export type Provider = 'anthropic' | 'openai'
 export type ModelKind = 'text' | 'image'
 export type TextModelId =
   | 'claude-haiku-5-5'
-  | 'claude-sonnet-5-5'
+  | 'claude-sonnet-5-6'
   | 'gpt-6-luna'
-  | 'gpt-6.1-sol'
-  | 'gpt-5-mini'
-export type ModelId = TextModelId | 'gpt-image-2.5-flare'
-export type ModelChoice = 'auto' | 'image' | TextModelId
+  | 'gpt-6.2-sol'
+  | 'gpt-5.4-mini'
+export type RetiredTextModelId = 'claude-sonnet-5-5' | 'gpt-6.1-sol' | 'gpt-5-mini'
+export type ModelId = TextModelId | 'gpt-image-2.6-flare' | RetiredTextModelId | 'gpt-image-2.5-flare'
+export type ModelChoice = 'auto' | 'image' | TextModelId | RetiredTextModelId
 export type SwitchReason = 'intent_mismatch' | 'provider_fallback'
 export type RunStatus =
   | 'queued'

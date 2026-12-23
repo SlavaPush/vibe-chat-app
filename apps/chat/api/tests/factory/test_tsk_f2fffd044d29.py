@@ -2,13 +2,13 @@ import openai
 
 from conftest import FakeProviders, client_for, login, make_app, sql, status_error
 
-MINI = "gpt-5-mini"
+MINI = "gpt-5.4-mini"
 EXISTING = [
     {"id": "claude-haiku-5-5", "provider": "anthropic", "label": "Claude Haiku 5.5", "kind": "text", "selectable": True},
-    {"id": "claude-sonnet-5-5", "provider": "anthropic", "label": "Claude Sonnet 5.5", "kind": "text", "selectable": True},
+    {"id": "claude-sonnet-5-6", "provider": "anthropic", "label": "Claude Sonnet 5.6", "kind": "text", "selectable": True},
     {"id": "gpt-6-luna", "provider": "openai", "label": "GPT-6 Luna", "kind": "text", "selectable": True},
-    {"id": "gpt-6.1-sol", "provider": "openai", "label": "GPT-6.1 Sol", "kind": "text", "selectable": True},
-    {"id": "gpt-image-2.5-flare", "provider": "openai", "label": "GPT Image 2.5 Flare", "kind": "image", "selectable": False},
+    {"id": "gpt-6.2-sol", "provider": "openai", "label": "GPT-6.2 Sol", "kind": "text", "selectable": True},
+    {"id": "gpt-image-2.6-flare", "provider": "openai", "label": "GPT Image 2.6 Flare", "kind": "image", "selectable": False},
 ]
 
 
@@ -19,7 +19,7 @@ def test_catalog_lists_gpt_5_mini(db):
         assert response.status_code == 200
         items = {item["id"]: item for item in response.json()["items"]}
         assert MINI in items
-        assert items[MINI] == {"id": MINI, "provider": "openai", "label": "GPT-5 mini", "kind": "text", "selectable": True}
+        assert items[MINI] == {"id": MINI, "provider": "openai", "label": "GPT-5.4 mini", "kind": "text", "selectable": True}
 
 
 def test_existing_catalog_entries_unchanged(db):
@@ -76,7 +76,7 @@ def test_unknown_model_still_rejected(db):
     with client_for(make_app(db, providers)) as client:
         user = login(client)
         conversation = user.conversation()
-        for bad in ("gpt-5-mini-x", "GPT-5 mini", "gpt-7"):
+        for bad in ("gpt-5.4-mini-x", "GPT-5.4 mini", "gpt-7"):
             response = user.send(conversation, "Привет", model=bad)
             assert response.status_code == 422, bad
             body = response.json()

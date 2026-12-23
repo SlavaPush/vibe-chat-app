@@ -42,13 +42,13 @@ describe('ChatThread', () => {
     const notes = screen.getAllByRole('note')
     expect(notes).toHaveLength(1)
     expect(notes[0]).toHaveAccessibleName('Модель переключена')
-    expect(notes[0]).toHaveTextContent('Запрос выполнен моделью gpt-6.1-sol')
+    expect(notes[0]).toHaveTextContent('Запрос выполнен моделью gpt-6.2-sol')
     expect(notes[0]).toHaveTextContent('Выбор модели в списке не изменился.')
 
     answers = screen.getAllByRole('article', { name: 'Ответ ассистента' })
     expect(answers).toHaveLength(1)
     expect(screen.getAllByText('Потоки разделяют память.')).toHaveLength(1)
-    expect(answers[0]).toHaveTextContent('Модель: GPT-6.1 Sol · усилия: высокий')
+    expect(answers[0]).toHaveTextContent('Модель: GPT-6.2 Sol · усилия: средний')
   })
 
   it('пока ответ готовится, показывает статус «Думаю…» с декоративными точками', async () => {

@@ -3,7 +3,7 @@ import { mockApi, fixtures } from "./support/mock-api";
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-const IMAGE_MODEL = "gpt-image-2.5-flare";
+const IMAGE_MODEL = "gpt-image-2.6-flare";
 const NOW = "2026-10-23T18:30:00Z";
 
 type Stage = "hold" | "done" | "fail";

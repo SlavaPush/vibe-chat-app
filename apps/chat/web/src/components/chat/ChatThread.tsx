@@ -49,7 +49,7 @@ const COMPOSER_HINT_ID = 'composer-hint'
 
 const MAX_MESSAGE_LENGTH = 4000
 
-const IMAGE_MODEL_ID = 'gpt-image-2.5-flare'
+const IMAGE_MODEL_ID = 'gpt-image-2.6-flare'
 
 const COPIED_RESET_MS = 2000
 

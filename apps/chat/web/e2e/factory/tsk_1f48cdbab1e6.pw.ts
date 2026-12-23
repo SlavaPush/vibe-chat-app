@@ -23,7 +23,7 @@ function run(id: string, userId: string, assistantId: string) {
     id,
     conversation_id: convId,
     status: "completed",
-    requested_model: "claude-sonnet-5-5",
+    requested_model: "claude-sonnet-5-6",
     effective_model: fixtures.model,
     effort: "high",
     intent: "chat",

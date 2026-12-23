@@ -4,11 +4,11 @@ from app.main import app
 
 EXPECTED_IDS = [
     "claude-haiku-5-5",
-    "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
     "gpt-6-luna",
-    "gpt-6.1-sol",
-    "gpt-5-mini",
-    "gpt-image-2.5-flare",
+    "gpt-6.2-sol",
+    "gpt-5.4-mini",
+    "gpt-image-2.6-flare",
 ]
 
 
@@ -23,13 +23,13 @@ def test_models_returns_catalog_without_secrets(monkeypatch):
     assert all(set(item) == {"id", "provider", "label", "kind", "selectable"} for item in items)
     assert "secret" not in response.text
     assert "sk-" not in response.text
-    assert [item["id"] for item in items if item["kind"] == "image"] == ["gpt-image-2.5-flare"]
-    assert [item["id"] for item in items if not item["selectable"]] == ["gpt-image-2.5-flare"]
-    mini = next(item for item in items if item["id"] == "gpt-5-mini")
+    assert [item["id"] for item in items if item["kind"] == "image"] == ["gpt-image-2.6-flare"]
+    assert [item["id"] for item in items if not item["selectable"]] == ["gpt-image-2.6-flare"]
+    mini = next(item for item in items if item["id"] == "gpt-5.4-mini")
     assert mini == {
-        "id": "gpt-5-mini",
+        "id": "gpt-5.4-mini",
         "provider": "openai",
-        "label": "GPT-5 mini",
+        "label": "GPT-5.4 mini",
         "kind": "text",
         "selectable": True,
     }

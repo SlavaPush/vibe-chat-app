@@ -42,11 +42,11 @@ export const fixtures = {
   models: {
     items: [
       { id: 'claude-haiku-5-5', provider: 'anthropic', label: 'Claude Haiku 5.5', kind: 'text', selectable: true },
-      { id: 'claude-sonnet-5-5', provider: 'anthropic', label: 'Claude Sonnet 5.5', kind: 'text', selectable: true },
+      { id: 'claude-sonnet-5-6', provider: 'anthropic', label: 'Claude Sonnet 5.6', kind: 'text', selectable: true },
       { id: 'gpt-6-luna', provider: 'openai', label: 'GPT-6 Luna', kind: 'text', selectable: true },
-      { id: 'gpt-6.1-sol', provider: 'openai', label: 'GPT-6.1 Sol', kind: 'text', selectable: true },
-      { id: 'gpt-5-mini', provider: 'openai', label: 'GPT-5 mini', kind: 'text', selectable: true },
-      { id: 'gpt-image-2.5-flare', provider: 'openai', label: 'GPT Image 2.5 Flare', kind: 'image', selectable: false },
+      { id: 'gpt-6.2-sol', provider: 'openai', label: 'GPT-6.2 Sol', kind: 'text', selectable: true },
+      { id: 'gpt-5.4-mini', provider: 'openai', label: 'GPT-5.4 mini', kind: 'text', selectable: true },
+      { id: 'gpt-image-2.6-flare', provider: 'openai', label: 'GPT Image 2.6 Flare', kind: 'image', selectable: false },
     ],
   },
   version: { version: 'dev', commit: null, instance: 'c0a7f1de-93b4-4e52-8d16-2f5b7a90e3c4' },
@@ -55,7 +55,7 @@ export const fixtures = {
   conversations: { items: [conversation] },
   messages: { items: [], active_run_id: null, runs: [] },
   reply: 'Тестовый ответ ассистента',
-  model: 'claude-sonnet-5-5',
+  model: 'claude-sonnet-5-6',
 }
 
 type RunRecord = Record<string, unknown>
