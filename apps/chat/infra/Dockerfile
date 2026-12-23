@@ -19,6 +19,7 @@ RUN --mount=from=ghcr.io/astral-sh/uv:0.12.23,source=/uv,target=/bin/uv \
     uv sync --locked --no-dev --no-install-project --no-cache
 COPY api/app/ app/
 COPY --from=web /src/web/dist /srv/web
+COPY infra/prod-ca-2021.crt /etc/ssl/supabase/prod-ca-2021.crt
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 ENV PATH=/opt/venv/bin:$PATH \
     WEB_DIST_DIR=/srv/web
