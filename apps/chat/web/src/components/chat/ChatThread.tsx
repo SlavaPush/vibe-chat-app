@@ -164,7 +164,7 @@ export function ChatThread({ store, actions, loadAssetUrl, queue }: ChatThreadPr
             />
             <AuiIf condition={(state) => !state.thread.isRunning}>
               <ComposerPrimitive.Send asChild>
-                <Button size="icon" className={COMPOSER_BUTTON}>
+                <Button size="icon" className={COMPOSER_BUTTON} title="Отправить сообщение">
                   <ArrowUp className="md:hidden" />
                   <span className="sr-only md:not-sr-only">Отправить</span>
                 </Button>
