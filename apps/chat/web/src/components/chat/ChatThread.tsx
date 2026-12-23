@@ -47,7 +47,7 @@ const COMPOSER_BUTTON = 'rounded-full md:h-9 md:w-auto md:rounded-md md:px-4'
 
 const COMPOSER_HINT_ID = 'composer-hint'
 
-const MAX_MESSAGE_LENGTH = 4000
+const MAX_MESSAGE_LENGTH = 4500
 
 const IMAGE_MODEL_ID = 'gpt-image-2.6-flare'
 
@@ -155,6 +155,7 @@ export function ChatThread({ store, actions, loadAssetUrl, queue }: ChatThreadPr
               aria-describedby={noConversation ? undefined : COMPOSER_HINT_ID}
               placeholder="Напишите сообщение"
               rows={1}
+              maxLength={MAX_MESSAGE_LENGTH}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
                 if (sendBlocked || running) event.preventDefault()

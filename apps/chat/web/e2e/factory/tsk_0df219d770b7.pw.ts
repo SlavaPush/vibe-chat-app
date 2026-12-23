@@ -11,7 +11,7 @@ test("счётчик символов под полем ввода", async ({ pa
   await expect(input).toBeVisible();
 
   // 1
-  const counter = page.getByText("0 / 4000", { exact: true });
+  const counter = page.getByText("0 / 4500", { exact: true });
   await expect(counter).toBeVisible();
 
   // 5
@@ -23,19 +23,19 @@ test("счётчик символов под полем ввода", async ({ pa
 
   // 2
   await input.fill("a".repeat(123));
-  await expect(page.getByText("123 / 4000", { exact: true })).toBeVisible();
+  await expect(page.getByText("123 / 4500", { exact: true })).toBeVisible();
 
   // 3
   await input.fill("a".repeat(100));
-  await expect(page.getByText("100 / 4000", { exact: true })).toBeVisible();
+  await expect(page.getByText("100 / 4500", { exact: true })).toBeVisible();
   await input.press("Backspace");
-  await expect(page.getByText("99 / 4000", { exact: true })).toBeVisible();
+  await expect(page.getByText("99 / 4500", { exact: true })).toBeVisible();
 
   // 6: узкий экран
   await page.setViewportSize({ width: 320, height: 640 });
   const send = page.getByRole("button", { name: "Отправить", exact: true });
-  await expect(page.getByText("99 / 4000", { exact: true })).toBeVisible();
-  const c = (await page.getByText("99 / 4000", { exact: true }).boundingBox())!;
+  await expect(page.getByText("99 / 4500", { exact: true })).toBeVisible();
+  const c = (await page.getByText("99 / 4500", { exact: true }).boundingBox())!;
   const i = (await input.boundingBox())!;
   const s = (await send.boundingBox())!;
   expect(c.y).toBeGreaterThanOrEqual(i.y + i.height - 1);
@@ -49,5 +49,5 @@ test("счётчик символов под полем ввода", async ({ pa
   await send.click();
   await expect(page.getByText(fixtures.reply, { exact: true })).toBeVisible();
   await expect(input).toHaveValue("");
-  await expect(page.getByText("0 / 4000", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 / 4500", { exact: true })).toBeVisible();
 });
