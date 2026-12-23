@@ -175,8 +175,9 @@ def test_test_account_visibility_and_local_cookie(db):
     _, username, expires = create_test_account()
     body = {**CREDENTIALS, "login": username}
     prod = make_conninfo(db, user="chat_prod", options="-c search_path=chat_prod")
+    sql(prod, SCHEMA.read_text(encoding="utf-8"))
+    sql(prod, "TRUNCATE users CASCADE")
     with client_for(make_app(db, cookie_secure=False)) as client, client_for(make_app(prod)) as other:
-        sql(prod, "TRUNCATE users CASCADE")
         assert login(other, "maria").get("/api/me").status_code == 200
         denied = other.post("/api/session", json=body)
         assert denied.status_code == 401
