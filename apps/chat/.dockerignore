@@ -3,6 +3,7 @@
 !api/pyproject.toml
 !api/uv.lock
 !contracts/api.md
+!infra/prod-ca-2021.crt
 !web/
 web/node_modules/
 web/dist/
