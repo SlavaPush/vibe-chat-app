@@ -18,6 +18,5 @@
 /apps/chat/web/.oxlintrc.json @SlavaPush
 /apps/chat/web/scripts/ @SlavaPush
 
-**/*.test.* @SlavaPush
-/apps/chat/web/src/test/ @SlavaPush
+/apps/chat/web/src/test/setup.ts @SlavaPush
 /apps/chat/web/e2e/factory/support/ @SlavaPush
